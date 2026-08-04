@@ -9,12 +9,41 @@
 # tied to any filesystem or machine role, so groups default ON; a host that genuinely cannot use
 # one turns it off and says why.
 #
-# ONE COLUMN, NOT TWO: unlike the sibling nixdev module (which names each tool twice, nixpkgs and
-# distro package -- fine for dev tooling, where a version that moves under you is normal), recovery
-# tooling is reached for when something is already broken, under time pressure, on media you may
-# not get to re-read -- the worst possible moment to find `ddrescue` two years stale or `testdisk`
-# simply missing. So nixfs resolves to nixpkgs on EVERY host, including non-NixOS ones, and accepts
-# the duplicate copy as the price of a toolchain that's identical and pinned everywhere.
+# TWO COLUMNS, NOT ONE. Every entry below names itself twice, `arch` and `nixpkgs`, the same shape
+# as the sibling nixdev/nixoffice catalogues -- which this one used to argue against. The header
+# here used to read "nixfs resolves to nixpkgs on EVERY host, including non-NixOS ones, and accepts
+# the duplicate copy as the price of a toolchain that's identical and pinned everywhere". That
+# bargain does not hold, and it failed for a reason that has nothing to do with staleness.
+#
+# On a live Arch host, `/usr/sbin` precedes the system-manager Nix profile on `PATH`. A package
+# installed from here into that profile does not shadow the distro's copy -- it is the one that gets
+# shadowed. Confirmed live: `mkfs.xfs`, `smartctl`, `pv`, `lsscsi`, `mkfs.f2fs`, `mcopy`, `mdadm` and
+# `hdparm` all resolved to `/usr/sbin` while the pinned nixpkgs copies sat unused in
+# `/run/system-manager/sw/bin`, never once reached by an interactive shell or a script that just
+# calls the bare command name. The price actually paid was not the duplicate disk space -- it was
+# the pin becoming decorative, a copy nobody's `PATH` will ever prefer.
+#
+# So nixfs now resolves PER PLATFORM, like every other catalogue in this family: a NixOS host has no
+# second package manager to lose a `PATH` race against, so nixpkgs remains correct and sufficient
+# there, for every entry. An Arch host gets its packages from pacman/AUR instead -- the host's own
+# reconciler, already first on `PATH`, already the thing that keeps them current -- and nixpkgs is
+# reached for ONLY where Arch has nothing to offer at all (`arch = null`), which is the one case
+# where a `PATH` race cannot even arise because there is no second copy to race against.
+#
+# AUR IS A VALID ARCH SOURCE, NOT A FALLBACK TO NIXPKGS. `aur = true` (the same field nixdev's
+# `kind` entry already uses) means the package is real on Arch, just not in an official repo --
+# `pacman -S` cannot resolve an AUR name and fails the whole transaction on "target not found", so
+# an AUR entry is held back into a separate list (`aurPackages`) for whatever AUR helper the host
+# runs, never mixed into the plain pacman one. It is still installed BY Arch, from Arch's own
+# ecosystem, not from a Nix profile that a distro copy would shadow.
+#
+# For THIS catalogue specifically, that leaves no residue: every entry below has a live Arch
+# source, 28 from an official repo and one (`hfsprogs`, HFS+ support) from the AUR -- confirmed
+# live, `paru -Si hfsprogs` reports `Repository: aur`. So on an Arch host nothing at all is
+# installed from nixpkgs today: `archPackages` and `aurPackages` between them cover the entire
+# selection. `arch = null` stays a real capability in the entry shape and in the resolution logic
+# -- a future filesystem tool may genuinely exist nowhere on Arch, official repo or AUR -- but no
+# entry uses it right now, so it is exercised by a fixture in ../checks/, not by a live entry.
 #
 # DELIBERATELY NOT HERE:
 #   * ZFS -- its userland must match the loaded kernel module exactly, so it can only come from
@@ -30,33 +59,44 @@
   # Declared per host. On NixOS the filesystems in `fileSystems.*` are already covered by NixOS
   # itself and nixfs does not duplicate that; declare here what the host MEETS, plus -- on a
   # non-NixOS host, where nothing does it for you -- what it mounts.
+  #
+  # `packages` is an attrset keyed by nixpkgs attribute name (this catalogue's identity for every
+  # entry, since every entry names one), each value naming the SAME thing again for Arch --
+  # `arch = null` where Arch has nothing to offer at all.
   filesystems = {
     ext = {
-      packages = [ "e2fsprogs" ];
+      packages.e2fsprogs = { arch = "e2fsprogs"; nixpkgs = "e2fsprogs"; };
       tools = "e2fsck (fsck.ext2/3/4), mke2fs, dumpe2fs, tune2fs, resize2fs, debugfs";
     };
     vfat = {
-      packages = [ "dosfstools" "mtools" "fatresize" ];
+      packages = {
+        dosfstools = { arch = "dosfstools"; nixpkgs = "dosfstools"; };
+        mtools = { arch = "mtools"; nixpkgs = "mtools"; };
+        fatresize = { arch = "fatresize"; nixpkgs = "fatresize"; };
+      };
       tools = "fsck.fat, mkfs.fat, fatresize (the only non-destructive FAT16/FAT32 resizer -- parted dropped filesystem resizing in 3.x, so without this shrinking an ESP means backup/mkfs/restore); plus mtools' mcopy/mdir/mtype to read a FAT volume without mounting it";
     };
     exfat = {
-      packages = [ "exfatprogs" ];
+      packages.exfatprogs = { arch = "exfatprogs"; nixpkgs = "exfatprogs"; };
       tools = "fsck.exfat, mkfs.exfat, exfatlabel, tune.exfat";
     };
     ntfs = {
-      packages = [ "ntfs3g" ];
+      # The one name that differs between channels: nixpkgs calls it `ntfs3g`, Arch calls the same
+      # package `ntfs-3g`. Kept under the nixpkgs name because that is this catalogue's identity for
+      # every entry; the divergence lives entirely in the `arch` field.
+      packages.ntfs3g = { arch = "ntfs-3g"; nixpkgs = "ntfs3g"; };
       tools = "ntfsfix, ntfsck, ntfsinfo, mkntfs, ntfsclone, ntfsresize, ntfsundelete, ntfslabel";
     };
     xfs = {
-      packages = [ "xfsprogs" ];
+      packages.xfsprogs = { arch = "xfsprogs"; nixpkgs = "xfsprogs"; };
       tools = "xfs_repair, xfs_db, xfs_scrub, xfs_admin, mkfs.xfs";
     };
     btrfs = {
-      packages = [ "btrfs-progs" ];
+      packages."btrfs-progs" = { arch = "btrfs-progs"; nixpkgs = "btrfs-progs"; };
       tools = "btrfs check/scrub/balance/restore, btrfstune, mkfs.btrfs";
     };
     f2fs = {
-      packages = [ "f2fs-tools" ];
+      packages."f2fs-tools" = { arch = "f2fs-tools"; nixpkgs = "f2fs-tools"; };
       tools = "fsck.f2fs, mkfs.f2fs, dump.f2fs";
 
       # ── THE compression recipe for a slow-flash f2fs volume ────────────────────────────────
@@ -177,19 +217,24 @@
       };
     };
     hfs = {
-      packages = [ "hfsprogs" ];
+      # AUR, not an official repo -- `paru -Si hfsprogs` reports `Repository: aur`. Still a real
+      # Arch source: `aur = true` holds it back into aurPackages rather than archPackages, because
+      # `pacman -S` cannot resolve an AUR name and fails the whole transaction on "target not
+      # found" -- the same reason nixdev's `kind` entry does the same. Nothing is installed from
+      # nixpkgs for this entry on an Arch host.
+      packages.hfsprogs = { arch = "hfsprogs"; nixpkgs = "hfsprogs"; aur = true; };
       tools = "fsck.hfsplus, mkfs.hfsplus -- HFS+/HFS, i.e. externally formatted Mac disks";
     };
     udf = {
-      packages = [ "udftools" ];
+      packages.udftools = { arch = "udftools"; nixpkgs = "udftools"; };
       tools = "mkudffs, udfinfo, udflabel -- optical and UDF-formatted media";
     };
     jfs = {
-      packages = [ "jfsutils" ];
+      packages.jfsutils = { arch = "jfsutils"; nixpkgs = "jfsutils"; };
       tools = "fsck.jfs, mkfs.jfs -- legacy media only; nothing creates JFS today";
     };
     nilfs = {
-      packages = [ "nilfs-utils" ];
+      packages."nilfs-utils" = { arch = "nilfs-utils"; nixpkgs = "nilfs-utils"; };
       tools = "mkfs.nilfs2, fsck.nilfs2, lscp/mkcp checkpoint tools -- legacy media only";
     };
   };
@@ -200,7 +245,10 @@
   # kinds of drive, and the packages are small next to the cost of not having one.
   tools = {
     recovery = {
-      packages = [ "ddrescue" "testdisk" ];
+      packages = {
+        ddrescue = { arch = "ddrescue"; nixpkgs = "ddrescue"; };
+        testdisk = { arch = "testdisk"; nixpkgs = "testdisk"; };
+      };
       summary = "get data off failing or damaged media";
       detail = ''
         ddrescue images a dying drive sector-by-sector with a resumable mapfile, so a second pass
@@ -211,18 +259,36 @@
     };
 
     inspection = {
-      packages = [ "smartmontools" "hdparm" "sdparm" "nvme-cli" "lsscsi" "sg3_utils" "usbutils" "pciutils" ];
+      packages = {
+        smartmontools = { arch = "smartmontools"; nixpkgs = "smartmontools"; };
+        hdparm = { arch = "hdparm"; nixpkgs = "hdparm"; };
+        sdparm = { arch = "sdparm"; nixpkgs = "sdparm"; };
+        "nvme-cli" = { arch = "nvme-cli"; nixpkgs = "nvme-cli"; };
+        lsscsi = { arch = "lsscsi"; nixpkgs = "lsscsi"; };
+        sg3_utils = { arch = "sg3_utils"; nixpkgs = "sg3_utils"; };
+        pciutils = { arch = "pciutils"; nixpkgs = "pciutils"; };
+      };
       summary = "ask the hardware what it thinks";
       detail = ''
         smartctl reads SMART attributes and the reallocated/pending sector counts that decide
         whether to image a drive before touching it. hdparm and sdparm read ATA and SCSI/USB
         parameters; nvme-cli covers NVMe; lsscsi and sg3_utils give device topology and direct
-        SCSI/enclosure queries; lsusb and lspci say what is attached and at what link speed.
+        SCSI/enclosure queries; lspci says what is attached to the PCI bus and at what link speed.
+
+        usbutils (lsusb) moved out to the sibling nixusb repo 2026-08-04: USB device tooling is
+        that repo's domain, and it is composed on hosts (the Arch container among them) that
+        deliberately do not compose nixfs at all -- see this catalogue's own header and nixfs's
+        `filesystems` option doc for why a host with no block devices of its own is right to skip
+        this whole module. pciutils stays here: PCI enumeration is genuinely storage-bus-adjacent
+        on the hosts that already carry the rest of this group, and nobody has asked for it to move.
       '';
     };
 
     partitioning = {
-      packages = [ "gptfdisk" "parted" ];
+      packages = {
+        gptfdisk = { arch = "gptfdisk"; nixpkgs = "gptfdisk"; };
+        parted = { arch = "parted"; nixpkgs = "parted"; };
+      };
       summary = "read, edit and back up partition tables";
       detail = ''
         gdisk/sgdisk/cgdisk for GPT -- including sgdisk --backup, which is the one command worth
@@ -232,7 +298,11 @@
     };
 
     volumes = {
-      packages = [ "lvm2" "mdadm" "cryptsetup" ];
+      packages = {
+        lvm2 = { arch = "lvm2"; nixpkgs = "lvm2"; };
+        mdadm = { arch = "mdadm"; nixpkgs = "mdadm"; };
+        cryptsetup = { arch = "cryptsetup"; nixpkgs = "cryptsetup"; };
+      };
       summary = "open the block layers between a disk and its filesystem";
       detail = ''
         A foreign disk whose ext4 lives inside an LVM volume group inside a LUKS container is
@@ -244,7 +314,10 @@
     };
 
     throughput = {
-      packages = [ "pv" "fio" ];
+      packages = {
+        pv = { arch = "pv"; nixpkgs = "pv"; };
+        fio = { arch = "fio"; nixpkgs = "fio"; };
+      };
       summary = "see a long operation move, and measure what a drive really does";
       detail = ''
         pv gives progress, rate and ETA for a dd/ddrescue/tar/zfs-send pipe that would otherwise
