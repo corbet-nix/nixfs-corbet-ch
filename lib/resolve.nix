@@ -29,18 +29,22 @@ rec {
   # Official-repo pacman names. `aur = true` entries are held back for aurPackages: `pacman -S`
   # cannot resolve an AUR name and fails the WHOLE transaction on "target not found", taking every
   # other package in the same converge with it.
-  archPackages = selected:
-    lib.unique (map (t: t.arch)
-      (lib.filter (t: (t.arch or null) != null && !(t.aur or false)) selected));
+  archPackages =
+    selected:
+    lib.unique (
+      map (t: t.arch) (lib.filter (t: (t.arch or null) != null && !(t.aur or false)) selected)
+    );
 
-  aurPackages = selected:
-    lib.unique (map (t: t.arch)
-      (lib.filter (t: (t.arch or null) != null && (t.aur or false)) selected));
+  aurPackages =
+    selected:
+    lib.unique (
+      map (t: t.arch) (lib.filter (t: (t.arch or null) != null && (t.aur or false)) selected)
+    );
 
   # Entries with no Arch package at all -- the ones a non-NixOS host can only ever get from nixpkgs,
   # because there is nothing else to reach for. Gated on the missing `arch` field and NOTHING else,
   # the same discipline as nixoffice's `unavailableOnNixos`: which other channels an entry happens
   # to carry says nothing about whether Arch can install it.
-  unavailableOnArch = selected:
-    lib.unique (map (t: t.name) (lib.filter (t: (t.arch or null) == null) selected));
+  unavailableOnArch =
+    selected: lib.unique (map (t: t.name) (lib.filter (t: (t.arch or null) == null) selected));
 }

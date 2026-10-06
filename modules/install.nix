@@ -18,7 +18,12 @@
 # being installed some months ago, discovered while a disk is dying, is the worst outcome this
 # module can produce. So it fails at eval, loudly, with the name in the message.
 #
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
   cfg = config.nixfs;
@@ -44,7 +49,8 @@ in
       }
     ];
 
-    environment.systemPackages =
-      map (n: lib.getAttrFromPath (path n) pkgs) (lib.filter resolves cfg.packageNames);
+    environment.systemPackages = map (n: lib.getAttrFromPath (path n) pkgs) (
+      lib.filter resolves cfg.packageNames
+    );
   };
 }

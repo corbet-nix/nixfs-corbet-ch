@@ -66,38 +66,65 @@
   # `arch = null` where Arch has nothing to offer at all.
   filesystems = {
     ext = {
-      packages.e2fsprogs = { arch = "e2fsprogs"; nixpkgs = "e2fsprogs"; };
+      packages.e2fsprogs = {
+        arch = "e2fsprogs";
+        nixpkgs = "e2fsprogs";
+      };
       tools = "e2fsck (fsck.ext2/3/4), mke2fs, dumpe2fs, tune2fs, resize2fs, debugfs";
     };
     vfat = {
       packages = {
-        dosfstools = { arch = "dosfstools"; nixpkgs = "dosfstools"; };
-        mtools = { arch = "mtools"; nixpkgs = "mtools"; };
-        fatresize = { arch = "fatresize"; nixpkgs = "fatresize"; };
+        dosfstools = {
+          arch = "dosfstools";
+          nixpkgs = "dosfstools";
+        };
+        mtools = {
+          arch = "mtools";
+          nixpkgs = "mtools";
+        };
+        fatresize = {
+          arch = "fatresize";
+          nixpkgs = "fatresize";
+        };
       };
       tools = "fsck.fat, mkfs.fat, fatresize (the only non-destructive FAT16/FAT32 resizer -- parted dropped filesystem resizing in 3.x, so without this shrinking an ESP means backup/mkfs/restore); plus mtools' mcopy/mdir/mtype to read a FAT volume without mounting it";
     };
     exfat = {
-      packages.exfatprogs = { arch = "exfatprogs"; nixpkgs = "exfatprogs"; };
+      packages.exfatprogs = {
+        arch = "exfatprogs";
+        nixpkgs = "exfatprogs";
+      };
       tools = "fsck.exfat, mkfs.exfat, exfatlabel, tune.exfat";
     };
     ntfs = {
       # The one name that differs between channels: nixpkgs calls it `ntfs3g`, Arch calls the same
       # package `ntfs-3g`. Kept under the nixpkgs name because that is this catalogue's identity for
       # every entry; the divergence lives entirely in the `arch` field.
-      packages.ntfs3g = { arch = "ntfs-3g"; nixpkgs = "ntfs3g"; };
+      packages.ntfs3g = {
+        arch = "ntfs-3g";
+        nixpkgs = "ntfs3g";
+      };
       tools = "ntfsfix, ntfsck, ntfsinfo, mkntfs, ntfsclone, ntfsresize, ntfsundelete, ntfslabel";
     };
     xfs = {
-      packages.xfsprogs = { arch = "xfsprogs"; nixpkgs = "xfsprogs"; };
+      packages.xfsprogs = {
+        arch = "xfsprogs";
+        nixpkgs = "xfsprogs";
+      };
       tools = "xfs_repair, xfs_db, xfs_scrub, xfs_admin, mkfs.xfs";
     };
     btrfs = {
-      packages."btrfs-progs" = { arch = "btrfs-progs"; nixpkgs = "btrfs-progs"; };
+      packages."btrfs-progs" = {
+        arch = "btrfs-progs";
+        nixpkgs = "btrfs-progs";
+      };
       tools = "btrfs check/scrub/balance/restore, btrfstune, mkfs.btrfs";
     };
     f2fs = {
-      packages."f2fs-tools" = { arch = "f2fs-tools"; nixpkgs = "f2fs-tools"; };
+      packages."f2fs-tools" = {
+        arch = "f2fs-tools";
+        nixpkgs = "f2fs-tools";
+      };
       tools = "fsck.f2fs, mkfs.f2fs, dump.f2fs";
 
       # ── THE compression recipe for a slow-flash f2fs volume ────────────────────────────────
@@ -223,19 +250,32 @@
       # `pacman -S` cannot resolve an AUR name and fails the whole transaction on "target not
       # found" -- the same reason nixdev's `kind` entry does the same. Nothing is installed from
       # nixpkgs for this entry on an Arch host.
-      packages.hfsprogs = { arch = "hfsprogs"; nixpkgs = "hfsprogs"; aur = true; };
+      packages.hfsprogs = {
+        arch = "hfsprogs";
+        nixpkgs = "hfsprogs";
+        aur = true;
+      };
       tools = "fsck.hfsplus, mkfs.hfsplus -- HFS+/HFS, i.e. externally formatted Mac disks";
     };
     udf = {
-      packages.udftools = { arch = "udftools"; nixpkgs = "udftools"; };
+      packages.udftools = {
+        arch = "udftools";
+        nixpkgs = "udftools";
+      };
       tools = "mkudffs, udfinfo, udflabel -- optical and UDF-formatted media";
     };
     jfs = {
-      packages.jfsutils = { arch = "jfsutils"; nixpkgs = "jfsutils"; };
+      packages.jfsutils = {
+        arch = "jfsutils";
+        nixpkgs = "jfsutils";
+      };
       tools = "fsck.jfs, mkfs.jfs -- legacy media only; nothing creates JFS today";
     };
     nilfs = {
-      packages."nilfs-utils" = { arch = "nilfs-utils"; nixpkgs = "nilfs-utils"; };
+      packages."nilfs-utils" = {
+        arch = "nilfs-utils";
+        nixpkgs = "nilfs-utils";
+      };
       tools = "mkfs.nilfs2, fsck.nilfs2, lscp/mkcp checkpoint tools -- legacy media only";
     };
   };
@@ -247,8 +287,14 @@
   tools = {
     recovery = {
       packages = {
-        ddrescue = { arch = "ddrescue"; nixpkgs = "ddrescue"; };
-        testdisk = { arch = "testdisk"; nixpkgs = "testdisk"; };
+        ddrescue = {
+          arch = "ddrescue";
+          nixpkgs = "ddrescue";
+        };
+        testdisk = {
+          arch = "testdisk";
+          nixpkgs = "testdisk";
+        };
       };
       summary = "get data off failing or damaged media";
       detail = ''
@@ -260,7 +306,10 @@
     };
 
     archiving = {
-      packages.fsarchiver = { arch = "fsarchiver"; nixpkgs = "fsarchiver"; };
+      packages.fsarchiver = {
+        arch = "fsarchiver";
+        nixpkgs = "fsarchiver";
+      };
       summary = "create and restore portable filesystem archives";
       detail = ''
         fsarchiver saves a mounted filesystem as a portable archive and restores it onto another
@@ -272,13 +321,34 @@
 
     inspection = {
       packages = {
-        smartmontools = { arch = "smartmontools"; nixpkgs = "smartmontools"; };
-        hdparm = { arch = "hdparm"; nixpkgs = "hdparm"; };
-        sdparm = { arch = "sdparm"; nixpkgs = "sdparm"; };
-        "nvme-cli" = { arch = "nvme-cli"; nixpkgs = "nvme-cli"; };
-        lsscsi = { arch = "lsscsi"; nixpkgs = "lsscsi"; };
-        sg3_utils = { arch = "sg3_utils"; nixpkgs = "sg3_utils"; };
-        pciutils = { arch = "pciutils"; nixpkgs = "pciutils"; };
+        smartmontools = {
+          arch = "smartmontools";
+          nixpkgs = "smartmontools";
+        };
+        hdparm = {
+          arch = "hdparm";
+          nixpkgs = "hdparm";
+        };
+        sdparm = {
+          arch = "sdparm";
+          nixpkgs = "sdparm";
+        };
+        "nvme-cli" = {
+          arch = "nvme-cli";
+          nixpkgs = "nvme-cli";
+        };
+        lsscsi = {
+          arch = "lsscsi";
+          nixpkgs = "lsscsi";
+        };
+        sg3_utils = {
+          arch = "sg3_utils";
+          nixpkgs = "sg3_utils";
+        };
+        pciutils = {
+          arch = "pciutils";
+          nixpkgs = "pciutils";
+        };
       };
       summary = "ask the hardware what it thinks";
       detail = ''
@@ -298,8 +368,14 @@
 
     partitioning = {
       packages = {
-        gptfdisk = { arch = "gptfdisk"; nixpkgs = "gptfdisk"; };
-        parted = { arch = "parted"; nixpkgs = "parted"; };
+        gptfdisk = {
+          arch = "gptfdisk";
+          nixpkgs = "gptfdisk";
+        };
+        parted = {
+          arch = "parted";
+          nixpkgs = "parted";
+        };
       };
       summary = "read, edit and back up partition tables";
       detail = ''
@@ -311,8 +387,14 @@
 
     volumes = {
       packages = {
-        lvm2 = { arch = "lvm2"; nixpkgs = "lvm2"; };
-        mdadm = { arch = "mdadm"; nixpkgs = "mdadm"; };
+        lvm2 = {
+          arch = "lvm2";
+          nixpkgs = "lvm2";
+        };
+        mdadm = {
+          arch = "mdadm";
+          nixpkgs = "mdadm";
+        };
       };
       summary = "open the block layers between a disk and its filesystem";
       detail = ''
@@ -328,8 +410,14 @@
 
     throughput = {
       packages = {
-        pv = { arch = "pv"; nixpkgs = "pv"; };
-        fio = { arch = "fio"; nixpkgs = "fio"; };
+        pv = {
+          arch = "pv";
+          nixpkgs = "pv";
+        };
+        fio = {
+          arch = "fio";
+          nixpkgs = "fio";
+        };
       };
       summary = "see a long operation move, and measure what a drive really does";
       detail = ''

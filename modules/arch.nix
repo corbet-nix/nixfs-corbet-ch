@@ -20,7 +20,12 @@
 #   nixarch.packages.pacman = config.nixfs.archPackages;
 #   nixarch.packages.aur = config.nixfs.aurPackages;
 #
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
   cfg = config.nixfs;
@@ -52,7 +57,8 @@ in
       }
     ];
 
-    environment.systemPackages =
-      map (t: lib.getAttrFromPath (path t.nixpkgs) pkgs) (lib.filter resolves nixpkgsOnly);
+    environment.systemPackages = map (t: lib.getAttrFromPath (path t.nixpkgs) pkgs) (
+      lib.filter resolves nixpkgsOnly
+    );
   };
 }

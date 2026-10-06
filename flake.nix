@@ -10,7 +10,12 @@
     system-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, system-manager }:
+  outputs =
+    {
+      self,
+      nixpkgs,
+      system-manager,
+    }:
     let
       lib = nixpkgs.lib;
       # ONLY THE SYSTEM THESE CHECKS CAN GENUINELY BE BUILT ON, which is the narrower claim and the
@@ -55,15 +60,17 @@
       #   nixfs.filesystems = inputs.nixfs.lib.allFilesystems;
       lib.allFilesystems = lib.attrNames (import ./lib/catalogue.nix { }).filesystems;
 
-      checks = forAllSystems (system:
+      checks = forAllSystems (
+        system:
         import ./checks {
           pkgs = pkgsFor system;
           inherit lib nixpkgs system;
           nixosModule = self.nixosModules.nixfs;
           archModule = self.systemManagerModules.nixfs;
           systemManagerLib = system-manager.lib;
-        });
+        }
+      );
 
-      formatter = forAllSystems (system: (pkgsFor system).nixpkgs-fmt);
+      formatter = forAllSystems (system: (pkgsFor system).nixfmt-rfc-style);
     };
 }

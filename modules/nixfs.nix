@@ -50,13 +50,11 @@ let
   # ../lib/resolve.nix's own header for the analogous case here.
   withName = table: lib.mapAttrsToList (n: v: v // { name = n; }) table;
 
-  selectedFsEntries =
-    lib.concatMap (k: withName catalogue.filesystems.${k}.packages) cfg.filesystems;
+  selectedFsEntries = lib.concatMap (k: withName catalogue.filesystems.${k}.packages) cfg.filesystems;
 
   enabledGroups = lib.filter (g: cfg.tools.${g}.enable) toolGroups;
 
-  selectedToolEntries =
-    lib.concatMap (g: withName catalogue.tools.${g}.packages) enabledGroups;
+  selectedToolEntries = lib.concatMap (g: withName catalogue.tools.${g}.packages) enabledGroups;
 
   wantedEntries = lib.unique (selectedFsEntries ++ selectedToolEntries);
 
@@ -65,8 +63,7 @@ let
   # at once -- there is no way for an omission to reach one channel and miss the other.
   selectedEntries = lib.filter (t: !(lib.elem t.name cfg.omit)) wantedEntries;
 
-  unknownOmissions =
-    lib.filter (o: !(lib.elem o (map (t: t.name) wantedEntries))) cfg.omit;
+  unknownOmissions = lib.filter (o: !(lib.elem o (map (t: t.name) wantedEntries))) cfg.omit;
 
   mkToolOption = group: {
     enable = lib.mkOption {
@@ -95,7 +92,12 @@ in
     filesystems = lib.mkOption {
       type = lib.types.listOf (lib.types.enum fsNames);
       default = [ ];
-      example = [ "btrfs" "vfat" "exfat" "ntfs" ];
+      example = [
+        "btrfs"
+        "vfat"
+        "exfat"
+        "ntfs"
+      ];
       description = ''
         Which on-disk formats this host needs userland for.
 

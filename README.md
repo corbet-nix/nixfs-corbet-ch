@@ -18,7 +18,7 @@ discover which tools are missing at the exact moment you need them.
 
 ```nix
 {
-  inputs.nixfs.url = "github:corbet-nix/nixfs-corbet-ch";
+  inputs.nixfs.url = "git+https://git.corbet.ch/corbet-nix/nixfs-corbet-ch.git?allRefs=1";
 }
 ```
 
@@ -226,13 +226,24 @@ closed over as a plain function argument before your module file is handed
 to `imports`, never threaded through as a module argument for consumers to
 pick up implicitly.
 
+## Outputs
+
+| Plane | Output | Contents |
+|---|---|---|
+| NixOS / Arch (policy) | `nixosModules.policy` / `systemManagerModules.policy` | Option surface and resolved selection (`packageNames`, `archPackages`, `aurPackages`, `unavailableOnArch`); installs nothing |
+| NixOS | `nixosModules.nixfs` / `nixosModules.default` | Backend: installs every selected entry from nixpkgs via `environment.systemPackages` |
+| system-manager (Arch) | `systemManagerModules.nixfs` / `systemManagerModules.default` | Backend: pacman/AUR names for the host reconciler, nixpkgs reached for only the entries Arch has nothing for (`unavailableOnArch`) |
+| any | `lib.catalogue` / `lib.resolve` / `lib.allFilesystems` | The filesystem/tool catalogue, the per-channel resolution, and the full filesystem list |
+| CI (`x86_64-linux` only) | `checks` | `eval-tests`: 49 eval-time tests — catalogue resolution on both channels, defaults, backend policy parity, no-double-install |
+| any | `formatter` | `nixfmt-rfc-style` |
+
 ## Tests
 
 ```
 nix flake check
 ```
 
-43 eval-time tests, no VM: the channel resolution against fixtures covering
+49 eval-time tests, no VM: the channel resolution against fixtures covering
 shapes the real catalogue does not happen to have yet (an AUR entry, a
 diverging arch/nixpkgs name), the real catalogue against both backends'
 option surfaces, the defaults are what the module claims, turning off one
@@ -247,6 +258,17 @@ nixfs installs tools. It does not mount anything, export anything, scrub
 anything, or watch anything: mounting is native `fileSystems`, sharing belongs to
 the NFS/CIFS layer, and periodic scrubs belong to whatever owns the pool. This is
 the userland you need in your hands, and nothing else.
+
+## Status
+
+Evaluation coverage: `nix flake check --no-build` passes on `x86_64-linux`
+(49 eval assertions forced at evaluation; builds skipped — the only system
+the checks claim). Not yet proven: full `nix flake check` with builds.
+Consumer evaluation: the public base (`c3b8e42`) had evaluated consumers;
+the consumer gate for this split candidate is separately in progress.
+Today every catalogue entry has a live Arch
+source, so the Arch backend installs nothing from nixpkgs; `aurPackages`
+covers `hfsprogs`.
 
 ## Licence
 
