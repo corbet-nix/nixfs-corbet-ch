@@ -44,6 +44,10 @@
       # Two different backends now, resolved per platform -- see modules/nixfs.nix's header for
       # why "one file, both backends" was tried first and abandoned.
       nixosModules.nixfs = ./modules/install.nix;
+
+      # The declarative ZFS dataset plane (a separate concern from the toolchain, so it is not part
+      # of `default`): a catalog, per-machine demand, and a create-only convergence service.
+      nixosModules.zfs = ./modules/zfs.nix;
       nixosModules.default = self.nixosModules.nixfs;
       systemManagerModules.nixfs = ./modules/arch.nix;
       systemManagerModules.default = self.systemManagerModules.nixfs;
@@ -64,12 +68,18 @@
       #   nixfs.filesystems = inputs.nixfs.lib.allFilesystems;
       lib.allFilesystems = lib.attrNames (import ./lib/catalogue.nix { }).filesystems;
 
+      # The converge tool, for hosts that want it without the module.
+      packages = forAllSystems (system: {
+        nixfs-zfs = (pkgsFor system).callPackage ./pkgs/nixfs-zfs.nix { };
+      });
+
       checks = forAllSystems (
         system:
         import ./checks {
           pkgs = pkgsFor system;
           inherit lib nixpkgs system;
           nixosModule = self.nixosModules.nixfs;
+          zfsModule = self.nixosModules.zfs;
           archModule = self.systemManagerModules.nixfs;
           systemManagerLib = system-manager.lib;
         }

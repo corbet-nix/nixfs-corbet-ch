@@ -34,6 +34,7 @@
   nixpkgs,
   system,
   nixosModule,
+  zfsModule,
   archModule,
   systemManagerLib,
 }:
@@ -163,8 +164,15 @@ let
       ;
   };
 
+  zfsChecks = import ./zfs.nix {
+    inherit lib pkgs nixpkgs system;
+    inherit (fixtures) check;
+    nixosModule = zfsModule;
+  };
+
   results =
-    catalogueChecks
+    zfsChecks
+    ++ catalogueChecks
     ++ defaultsChecks
     ++ filesystemsChecks
     ++ constrainedChecks
