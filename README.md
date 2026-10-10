@@ -234,7 +234,10 @@ pick up implicitly.
 | NixOS | `nixosModules.nixfs` / `nixosModules.default` | Backend: installs every selected entry from nixpkgs via `environment.systemPackages` |
 | system-manager (Arch) | `systemManagerModules.nixfs` / `systemManagerModules.default` | Backend: pacman/AUR names for the host reconciler, nixpkgs reached for only the entries Arch has nothing for (`unavailableOnArch`) |
 | any | `lib.catalogue` / `lib.resolve` / `lib.allFilesystems` | The filesystem/tool catalogue, the per-channel resolution, and the full filesystem list |
-| CI (`x86_64-linux` only) | `checks` | `eval-tests`: 49 eval-time tests — catalogue resolution on both channels, defaults, backend policy parity, no-double-install |
+| CI (`x86_64-linux` only) | `checks` | `eval-tests`: 84 eval-time tests — catalogue resolution on both channels, defaults, backend policy parity, no-double-install, and the ZFS dataset plane (resolution, checks, manifest, module) |
+| NixOS | `nixosModules.zfs` | The declarative ZFS dataset plane: `nixfs.zfs.*`, the converge service and timer |
+| any | `lib.zfs` | Catalog resolution, the evaluation-time checks, closure, manifest, disko rendering (pure Nix) |
+| any | `packages.<system>.nixfs-zfs` / `zfs-vm-tests` | The converge and catalog tool (Rust); the NixOS VM tests against real pools |
 | any | `formatter` | `nixfmt-rfc-style` |
 
 ## Tests
@@ -243,7 +246,7 @@ pick up implicitly.
 nix flake check
 ```
 
-49 eval-time tests, no VM: the channel resolution against fixtures covering
+84 eval-time tests, no VM (49 for the toolchain, 35 for the ZFS dataset plane): the channel resolution against fixtures covering
 shapes the real catalogue does not happen to have yet (an AUR entry, a
 diverging arch/nixpkgs name), the real catalogue against both backends'
 option surfaces, the defaults are what the module claims, turning off one
