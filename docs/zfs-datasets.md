@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Declarative ZFS datasets (design note)
 
-Status: design, written before the code (rule A2). Names (`nixfs.zfs`, `nixfs-zfs`, file names) are
-working names; the family owner picks final ones.
+Status: implemented on the branch `zfs-datasets` (design written first, rule A2). Names (`nixfs.zfs`,
+`nixfs-zfs`, file names) are working names; the family owner picks final ones.
 
 ## Problem
 
@@ -121,3 +121,52 @@ host without disko is not forced to import it.
 | Nix eval (`nix flake check`) | catalog resolution, inheritance of non-inherited properties, mountpoint derivation, every failing check above, closure, manifest shape, disko rendering |
 | Rust unit tests (`cargo test`) | JSON, canonicalisation, drift classification, apply plan, status |
 | NixOS VM tests | create-only; creation-time properties correct at create; drift reported not fixed; apply mode fixes only the allow-list; unknown demand refused; a child under a missing parent creates the parent; the airbag reserve holds back space and releases it; a dataset outside the demand is untouched |
+
+## Implementation notes
+
+### Property policy (`lib/zfs-policy.json`, one source for Nix and Rust)
+
+| List | Content |
+|---|---|
+| `creationOnly` | `casesensitivity`, `normalization`, `utf8only`, `encryption`, `keyformat`, `pbkdf2iters`, `pbkdf2salt`, `volblocksize`: reported as `immutable`, never changed |
+| `required` / `explicitAtCreate` | filesystems: `casesensitivity`, `normalization`, `utf8only`, `acltype`; volumes: `volsize`, `volblocksize` (explicit: `volblocksize`). The build fails if one is missing after inheritance; `zfs create` always sets them with `-o` |
+| `nonInherited` | `canmount`, `quota`, `refquota`, `reservation`, `refreservation`, `filesystem_limit`, `snapshot_limit`, `volsize`, `volblocksize`, `keylocation`: not carried from parent to child |
+| `volumeProperties` | what a volume takes from its parent (compression, checksum, copies, dedup, logbias, caches, sync, readonly, ...); no namespace, ACL or mount properties |
+| `neverSet` | `quota`, `refquota`, the `*_limit` family: only `none` is accepted |
+| `reservationOnlyOnAirbag` | `reservation`, `refreservation`: only on an `airbag` dataset |
+| `applySafe` | what `apply` mode may change: `recordsize`, `compression`, `sync`, caches, `redundant_metadata`, `logbias`, `copies`, `dedup`, `checksum`, `atime`, `relatime`, `xattr`, `dnodesize`, `exec`, `setuid`, `devices`, `aclmode`, `aclinherit`, `snapdir`, `direct`, `special_small_blocks`, user properties; `volsize` only upwards, the airbag's reservation only on the airbag |
+
+Everything else (`mountpoint`, `canmount`, `acltype`, `readonly`, `longname`, shrinking a volume) is reported as `manual`.
+
+### The tool
+
+```
+nixfs-zfs converge --manifest FILE [--apply | --report] [--no-create] [--mount-created]
+                   [--status FILE] [--prometheus FILE] [--fail-on-drift] [--lock FILE]
+                   [--zfs PATH] [--zpool PATH] [--read-only | --from-dump FILE]
+nixfs-zfs catalog  --pool NAME --dump FILE [--zpool-dump FILE] [--runtime-subtree DATASET]...
+                   [--keep-user-prefix PREFIX]... [--notes FILE] [--out FILE]
+```
+
+`--read-only` makes every mutating call fail inside the tool; `--from-dump` reads a recording
+(`zfs get -H -p -o name,property,value,source all -r POOL`) instead of a pool, which is how a catalog is
+checked against a recorded pool offline. Exit status: 0 converged or drift only reported, 1 drift with
+`--fail-on-drift`, 2 refusal or error, 3 usage.
+
+### Status file (schema 1)
+
+`result` is `ok`, `drift`, `refused` or `error`. `counts` holds `closure`, `demanded`, `present`,
+`missing`, `created`, `driftMutable`, `driftManual`, `driftImmutable`, `driftInherited` (consequences of an
+ancestor's drift, not counted as roots), `applied`, `presentUndemanded`, `unexpected`, `refusals`, `errors`.
+Lists: `created`, `applied` (with `verified`), `missing` (with the reason), `drift` (dataset, property,
+want, have, source, class, root, action), `presentUndemanded`, `unexpected`, `refusals`, `errors`,
+`warnings`, `notes`; per pool the health and result. `manifestId` is the digest Nix computed for the
+manifest, so a status can be matched to the configuration that produced it.
+
+### Verified
+
+| Layer | Result |
+|---|---|
+| `cargo test` | 40 tests: JSON, canonical values, manifest checks, planner (parent first, drift classes, inherit versus set, refusals, extras, volumes), executor against an in-memory pool (create-only, idempotent, report versus apply, immutables untouched, failed create, created-wrong), catalog generator |
+| `nix build .#checks.<system>.eval-tests` | 84 tests, 41 of them for this plane: resolution, the checks above, closure, manifest, disko rendering, the module through NixOS eval-config |
+| `nix build .#zfs-vm-tests` | three VMs on real pools (OpenZFS from the pinned nixpkgs): create-only, creation-time properties correct although the live parent disagrees, a child under a missing parent creates the parents, volumes, the airbag (space held back, writes stop with the reserve still free, deleting works), strays and manual datasets untouched, drift reported and not fixed, apply mode repairs only the allow-list and verifies, a missing pool is refused while the other converges |
