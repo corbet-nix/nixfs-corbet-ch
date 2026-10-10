@@ -148,6 +148,25 @@ fn nix_attr(name: &str) -> String {
     }
 }
 
+/// Greedy word wrap; a word longer than the width stays whole.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for w in text.split_whitespace() {
+        if !cur.is_empty() && cur.len() + 1 + w.len() > width {
+            lines.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(w);
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
 fn parent_of(name: &str) -> Option<&str> {
     name.rfind('/').map(|i| &name[..i])
 }
@@ -446,7 +465,9 @@ pub fn generate(input: &Input, policy: &Policy) -> Result<Generated, String> {
             last_branch = branch;
         }
         for c in &e.note.comments {
-            o.push_str(&format!("    # {c}\n"));
+            for line in wrap(c, 100 - 6) {
+                o.push_str(&format!("    # {line}\n"));
+            }
         }
         let mut meta: Vec<String> = Vec::new();
         if e.volume {
@@ -458,7 +479,11 @@ pub fn generate(input: &Input, policy: &Policy) -> Result<Generated, String> {
         if e.runtime {
             meta.push("children = \"runtime\";".into());
         }
-        if let Some(n) = &e.note.note {
+        // A note repeated verbatim from the parent is noise: say it once, at the top of the subtree.
+        let parent_note = parent_of(&e.name)
+            .and_then(|p| by_name.get(p))
+            .and_then(|p| p.note.note.as_ref());
+        if let Some(n) = e.note.note.as_ref().filter(|n| parent_note != Some(*n)) {
             meta.push(format!("note = {};", nix_str(n)));
         }
         let props_text: Vec<String> = e
@@ -734,6 +759,12 @@ mod tests {
         assert!(g.text.contains("# I7: deliberate"));
         assert!(g.text.contains("children = \"runtime\";"));
         assert!(!g.text.contains("layer1"));
+    }
+
+    #[test]
+    fn long_comments_wrap() {
+        let lines = wrap(&"word ".repeat(40), 40);
+        assert!(lines.len() > 4 && lines.iter().all(|l| l.len() <= 40));
     }
 
     #[test]

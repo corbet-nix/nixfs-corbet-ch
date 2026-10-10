@@ -27,7 +27,8 @@
     "filesystem_limit",
     "snapshot_limit",
     "volsize",
-    "volblocksize"
+    "volblocksize",
+    "keylocation"
   ],
   "neverSet": ["quota", "refquota", "filesystem_limit", "snapshot_limit"],
   "reservationOnlyOnAirbag": ["reservation", "refreservation"],
