@@ -121,7 +121,8 @@ pkgs.testers.runNixOSTest {
     for m in (machine, applier, refuser):
         m.wait_for_unit("multi-user.target")
         # An ordering cycle makes systemd delete other jobs at boot: the service must not cause one.
-        m.fail("journalctl -b --no-pager | grep -i -e 'ordering cycle' -e 'deleted to break'")
+        cyc = m.succeed("journalctl -b _PID=1 --no-pager -o cat | grep -i -e 'ordering cycle' -e 'deleted to break' || true")
+        assert cyc.strip() == "", cyc
 
     # ── 0. a pool that is not there: refused at boot, nothing invented ──────────────────────
     st = status(machine)
