@@ -281,7 +281,8 @@ in
         TimeoutStartSec = "10min";
         Nice = 10;
         NoNewPrivileges = true;
-        PrivateTmp = true;
+        # No PrivateTmp: it adds After=systemd-tmpfiles-setup.service, which is after local-fs.target, and
+        # this unit may sit before the mount pass.
         ProtectHome = true;
         ExecStart = lib.concatStringsSep " " (
           [
