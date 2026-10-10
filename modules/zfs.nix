@@ -281,9 +281,8 @@ in
         TimeoutStartSec = "10min";
         Nice = 10;
         NoNewPrivileges = true;
-        # No PrivateTmp: it adds After=systemd-tmpfiles-setup.service, which is after local-fs.target, and
-        # this unit may sit before the mount pass.
-        ProtectHome = true;
+        # No ProtectHome/PrivateTmp/ProtectSystem: each puts the unit in a mount namespace of its own, and a
+        # `zfs mount` made there (mountCreated) would be invisible to the rest of the system.
         ExecStart = lib.concatStringsSep " " (
           [
             "${cfg.package}/bin/nixfs-zfs"
