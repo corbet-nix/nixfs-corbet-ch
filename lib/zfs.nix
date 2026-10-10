@@ -141,8 +141,9 @@ let
         let
           p = parentOf n;
         in
-        lib.optional (validName n && p != null && !(catalog ? ${p}))
-          "catalog: '${n}' has no parent '${p}' in the catalog (the tree must be complete)"
+        lib.optional (
+          validName n && p != null && !(catalog ? ${p})
+        ) "catalog: '${n}' has no parent '${p}' in the catalog (the tree must be complete)"
       ) names;
       entryErrors = lib.concatMap (
         n:
@@ -152,9 +153,9 @@ let
           ne = norm.${n};
         in
         lib.optional (!builtins.isAttrs e) "catalog: entry '${n}' is not an attribute set"
-        ++ lib.optional (
-          builtins.isAttrs e && unknown != [ ]
-        ) "catalog: entry '${n}' has unknown key(s) ${lib.concatStringsSep ", " unknown} (allowed: ${lib.concatStringsSep ", " entryKeys})"
+        ++
+          lib.optional (builtins.isAttrs e && unknown != [ ])
+            "catalog: entry '${n}' has unknown key(s) ${lib.concatStringsSep ", " unknown} (allowed: ${lib.concatStringsSep ", " entryKeys})"
         ++ lib.optional (
           builtins.isAttrs e
           && !(builtins.elem ne.type [
@@ -194,21 +195,20 @@ let
           let
             v = props.${k};
           in
-          lib.optional (
-            !validPropertyName k
-          ) "catalog: '${n}' has an invalid property name '${k}'"
+          lib.optional (!validPropertyName k) "catalog: '${n}' has an invalid property name '${k}'"
           ++ lib.optional (
             !validValue v
           ) "catalog: '${n}' property ${k} must be a non-empty string (write \"on\", not true)"
-          ++ lib.optional (
-            validValue v && policy.enums ? ${k} && !(builtins.elem v policy.enums.${k})
-          ) "catalog: '${n}' property ${k}='${v}' is not one of ${lib.concatStringsSep ", " policy.enums.${k}}"
+          ++
+            lib.optional (validValue v && policy.enums ? ${k} && !(builtins.elem v policy.enums.${k}))
+              "catalog: '${n}' property ${k}='${v}' is not one of ${lib.concatStringsSep ", " policy.enums.${k}}"
           ++ lib.optional (
             validValue v && builtins.elem k policy.neverSet && v != "none"
           ) "catalog: '${n}' sets ${k}='${v}': no quotas, ever (only 'none' is allowed)"
-          ++ lib.optional (
-            validValue v && builtins.elem k policy.reservationOnlyOnAirbag && v != "none" && !ne.airbag
-          ) "catalog: '${n}' sets ${k}='${v}' but is not an airbag dataset (reservations are allowed only on the pool reserve)"
+          ++
+            lib.optional
+              (validValue v && builtins.elem k policy.reservationOnlyOnAirbag && v != "none" && !ne.airbag)
+              "catalog: '${n}' sets ${k}='${v}' but is not an airbag dataset (reservations are allowed only on the pool reserve)"
         ) (builtins.attrNames props)
       ) names;
       airbagErrors = lib.concatMap (
@@ -251,11 +251,10 @@ let
         req = policy.required.${norm.${n}.type};
         missing = lib.filter (k: !(eff.${n} ? ${k})) req;
       in
-      lib.optional (
-        missing != [ ]
-      ) "dataset '${n}': creation-time propert${
-        if builtins.length missing == 1 then "y" else "ies"
-      } not specified after inheritance: ${lib.concatStringsSep ", " missing}"
+      lib.optional (missing != [ ])
+        "dataset '${n}': creation-time propert${
+          if builtins.length missing == 1 then "y" else "ies"
+        } not specified after inheritance: ${lib.concatStringsSep ", " missing}"
     ) (lib.filter (n: catalog ? ${n}) names);
 
   demandErrors =
@@ -274,8 +273,12 @@ let
     ) unknown
     ++ lib.concatMap (
       n:
-      lib.optional (catalog ? ${n} && norm.${n}.create == "manual") "install: '${n}' is create=manual and cannot be made at install time"
-      ++ lib.optional (catalog ? ${n} && norm.${n}.type == "volume") "install: '${n}' is a volume; only filesystems are made at install time"
+      lib.optional (
+        catalog ? ${n} && norm.${n}.create == "manual"
+      ) "install: '${n}' is create=manual and cannot be made at install time"
+      ++ lib.optional (
+        catalog ? ${n} && norm.${n}.type == "volume"
+      ) "install: '${n}' is a volume; only filesystems are made at install time"
     ) install;
 
   # All checks for one machine.
@@ -338,7 +341,9 @@ let
           effective = eff.${n};
         }) closure;
         catalog = lib.sort (a: b: a < b) (builtins.attrNames catalog);
-        runtime = lib.filter (n: norm.${n}.children == "runtime") (lib.sort (a: b: a < b) (builtins.attrNames catalog));
+        runtime = lib.filter (n: norm.${n}.children == "runtime") (
+          lib.sort (a: b: a < b) (builtins.attrNames catalog)
+        );
       };
     in
     body // { id = builtins.hashString "sha256" (builtins.toJSON body); };
@@ -358,18 +363,18 @@ let
     let
       norm = normalise catalog;
       eff = resolve catalog;
-      names = lib.filter (n: n != pool) (
-        closureOf {
-          demand = [ ];
-          install = builtins.attrNames install;
-        }
-      );
+      names = lib.filter (n: n != pool) (closureOf {
+        demand = [ ];
+        install = builtins.attrNames install;
+      });
       inPool = lib.filter (n: poolOf n == pool) names;
       explicitProps =
         n:
         let
           e = norm.${n};
-          extra = lib.genAttrs (lib.filter (k: eff.${n} ? ${k}) policy.explicitAtCreate.${e.type}) (k: eff.${n}.${k});
+          extra = lib.genAttrs (lib.filter (k: eff.${n} ? ${k}) policy.explicitAtCreate.${e.type}) (
+            k: eff.${n}.${k}
+          );
         in
         e.properties // extra;
       relative = n: lib.removePrefix "${pool}/" n;

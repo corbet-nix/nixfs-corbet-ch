@@ -225,7 +225,8 @@ in
   config = lib.mkIf cfg.enable {
     nixfs.zfs.closure = if ok then map (d: d.name) manifest.datasets else [ ];
     nixfs.zfs.manifest = if ok then manifest else { };
-    nixfs.zfs.manifestFile = if ok then manifestFile else pkgs.writeText "nixfs-zfs-manifest-invalid.json" "{}";
+    nixfs.zfs.manifestFile =
+      if ok then manifestFile else pkgs.writeText "nixfs-zfs-manifest-invalid.json" "{}";
     nixfs.zfs.properties = z.resolve catalog;
     nixfs.zfs.disko = lib.genAttrs installPools (
       pool:

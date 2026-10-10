@@ -77,16 +77,16 @@ let
 in
 [
   # ── policy ──
-  (check "zfs: the shared policy names the creation-time properties"
-    (lib.all (p: builtins.elem p z.policy.creationOnly) [
+  (check "zfs: the shared policy names the creation-time properties" (lib.all
+    (p: builtins.elem p z.policy.creationOnly)
+    [
       "casesensitivity"
       "normalization"
       "utf8only"
       "encryption"
       "volblocksize"
-    ])
-    "creationOnly = ${toString z.policy.creationOnly}"
-  )
+    ]
+  ) "creationOnly = ${toString z.policy.creationOnly}")
 
   # ── resolution ──
   (check "zfs: a child inherits from its parent and states only what differs"
@@ -96,45 +96,42 @@ in
       && eff."tank/data/app2/sub".compression == "lz4"
       && eff."tank/data/app1".compression == "zstd"
     )
-    "app1 recordsize=${eff."tank/data/app1".recordsize}, sub compression=${eff."tank/data/app2/sub".compression}"
+    "app1 recordsize=${eff."tank/data/app1".recordsize}, sub compression=${
+      eff."tank/data/app2/sub".compression
+    }"
   )
-  (check "zfs: creation-time properties inherit down a tree and change where the tree says so"
-    (
-      eff."tank/data/app1".casesensitivity == "mixed"
-      && eff."tank/sys/nix".casesensitivity == "sensitive"
-      && eff."tank/sys/nix".utf8only == "off"
-      && eff."tank/sys/nix".acltype == "posixacl"
-    )
-    "data=${eff."tank/data/app1".casesensitivity}, sys=${eff."tank/sys/nix".casesensitivity}"
-  )
-  (check "zfs: properties ZFS does not inherit are not carried down (canmount, reservations)"
-    (!(eff."tank/sys/root" ? refreservation) && !(eff."tank/reserve" ? canmount) && eff."tank/reserve".refreservation == "10M")
-    "root canmount=${eff."tank/sys/root".canmount}"
-  )
-  (check "zfs: the mountpoint is derived like ZFS derives it"
-    (
-      eff."tank".mountpoint == "/tank"
-      && eff."tank/data/app2/sub".mountpoint == "/tank/data/app2/sub"
-      && eff."tank/sys/root".mountpoint == "/"
-      && eff."tank/sys/nix".mountpoint == "legacy"
-    )
-    "root=${eff."tank/sys/root".mountpoint}, nix=${eff."tank/sys/nix".mountpoint}"
-  )
-  (check "zfs: below a property-mounted root the derived mountpoint starts at /"
-    (
+  (check "zfs: creation-time properties inherit down a tree and change where the tree says so" (
+    eff."tank/data/app1".casesensitivity == "mixed"
+    && eff."tank/sys/nix".casesensitivity == "sensitive"
+    && eff."tank/sys/nix".utf8only == "off"
+    && eff."tank/sys/nix".acltype == "posixacl"
+  ) "data=${eff."tank/data/app1".casesensitivity}, sys=${eff."tank/sys/nix".casesensitivity}")
+  (check "zfs: properties ZFS does not inherit are not carried down (canmount, reservations)" (
+    !(eff."tank/sys/root" ? refreservation)
+    && !(eff."tank/reserve" ? canmount)
+    && eff."tank/reserve".refreservation == "10M"
+  ) "root canmount=${eff."tank/sys/root".canmount}")
+  (check "zfs: the mountpoint is derived like ZFS derives it" (
+    eff."tank".mountpoint == "/tank"
+    && eff."tank/data/app2/sub".mountpoint == "/tank/data/app2/sub"
+    && eff."tank/sys/root".mountpoint == "/"
+    && eff."tank/sys/nix".mountpoint == "legacy"
+  ) "root=${eff."tank/sys/root".mountpoint}, nix=${eff."tank/sys/nix".mountpoint}")
+  (check "zfs: below a property-mounted root the derived mountpoint starts at /" (
+    (z.resolve {
+      "p" = {
+        properties = {
+          mountpoint = "/";
+        };
+      };
+      "p/x" = { };
+      "p/legacy" = {
+        properties.mountpoint = "legacy";
+      };
+      "p/legacy/y" = { };
+    })."p/x".mountpoint == "/x"
+    &&
       (z.resolve {
-        "p" = {
-          properties = {
-            mountpoint = "/";
-          };
-        };
-        "p/x" = { };
-        "p/legacy" = {
-          properties.mountpoint = "legacy";
-        };
-        "p/legacy/y" = { };
-      })."p/x".mountpoint == "/x"
-      && (z.resolve {
         "p" = {
           properties = {
             mountpoint = "legacy";
@@ -142,22 +139,18 @@ in
         };
         "p/x" = { };
       })."p/x".mountpoint == "legacy"
-    )
-    "derivation from / and from legacy"
-  )
-  (check "zfs: a volume takes the properties that apply to a volume and no mountpoint or ACL"
-    (
-      eff."tank/vols/v1".compression == "lz4"
-      && !(eff."tank/vols/v1" ? mountpoint)
-      && !(eff."tank/vols/v1" ? acltype)
-      && !(eff."tank/vols/v1" ? casesensitivity)
-      && eff."tank/vols/v1".volblocksize == "16K"
-    )
-    "volume keys: ${toString (builtins.attrNames eff."tank/vols/v1")}"
-  )
+  ) "derivation from / and from legacy")
+  (check "zfs: a volume takes the properties that apply to a volume and no mountpoint or ACL" (
+    eff."tank/vols/v1".compression == "lz4"
+    && !(eff."tank/vols/v1" ? mountpoint)
+    && !(eff."tank/vols/v1" ? acltype)
+    && !(eff."tank/vols/v1" ? casesensitivity)
+    && eff."tank/vols/v1".volblocksize == "16K"
+  ) "volume keys: ${toString (builtins.attrNames eff."tank/vols/v1")}")
 
   # ── closure ──
-  (check "zfs: the closure is demand plus install plus every ancestor, parent first, without duplicates"
+  (check
+    "zfs: the closure is demand plus install plus every ancestor, parent first, without duplicates"
     (
       z.closureOf {
         demand = [ "tank/data/app2/sub" ];
@@ -173,37 +166,45 @@ in
     )
     "closure of app2/sub + sys/nix"
   )
-  (check "zfs: a demanded child under a missing parent pulls the parents in"
-    (z.chainOf "tank/a/b/c" == [ "tank" "tank/a" "tank/a/b" "tank/a/b/c" ])
-    "chain"
-  )
+  (check "zfs: a demanded child under a missing parent pulls the parents in" (
+    z.chainOf "tank/a/b/c" == [
+      "tank"
+      "tank/a"
+      "tank/a/b"
+      "tank/a/b/c"
+    ]
+  ) "chain")
 
   # ── checks that must pass ──
   (check "zfs: a valid demand has no errors"
-    (z.check {
-      inherit catalog;
-      demand = builtins.attrNames catalog;
-    } == [ ])
-    (toString (z.check {
-      inherit catalog;
-      demand = builtins.attrNames catalog;
-    }))
+    (
+      z.check {
+        inherit catalog;
+        demand = builtins.attrNames catalog;
+      } == [ ]
+    )
+    (
+      toString (
+        z.check {
+          inherit catalog;
+          demand = builtins.attrNames catalog;
+        }
+      )
+    )
   )
 
   # ── checks that must fail ──
-  (check "zfs: a demand that is not in the catalog is refused, by name"
-    (has "tank/data/typo" (z.check {
+  (check "zfs: a demand that is not in the catalog is refused, by name" (has "tank/data/typo" (
+    z.check {
       inherit catalog;
       demand = [ "tank/data/typo" ];
-    }))
-    "unknown demand"
-  )
-  (check "zfs: a catalog entry whose parent is missing is refused"
-    (has "no parent" (z.catalogErrors { "p/a/b" = { }; }))
-    "orphan"
-  )
-  (check "zfs: creation-time properties must be fully specified after inheritance"
-    (has "utf8only" (z.check {
+    }
+  )) "unknown demand")
+  (check "zfs: a catalog entry whose parent is missing is refused" (has "no parent" (
+    z.catalogErrors { "p/a/b" = { }; }
+  )) "orphan")
+  (check "zfs: creation-time properties must be fully specified after inheritance" (has "utf8only" (
+    z.check {
       catalog = {
         "p" = {
           properties = {
@@ -215,20 +216,18 @@ in
         "p/a" = { };
       };
       demand = [ "p/a" ];
-    }))
-    "no utf8only"
-  )
-  (check "zfs: an incomplete entry that nobody demands does not fail the build"
-    (z.check {
+    }
+  )) "no utf8only")
+  (check "zfs: an incomplete entry that nobody demands does not fail the build" (
+    z.check {
       catalog = {
         "p" = { };
       };
       demand = [ ];
-    } == [ ])
-    "undemanded incomplete root"
-  )
-  (check "zfs: a volume needs a size and a block size"
-    (has "volsize" (z.check {
+    } == [ ]
+  ) "undemanded incomplete root")
+  (check "zfs: a volume needs a size and a block size" (has "volsize" (
+    z.check {
       catalog = {
         "p" = {
           properties = {
@@ -244,27 +243,48 @@ in
         };
       };
       demand = [ "p/v" ];
-    }))
-    "volume without volsize"
-  )
-  (check "zfs: quotas are refused, 'none' is allowed"
-    (
-      has "no quotas" (z.catalogErrors { "p" = { properties.quota = "10G"; }; })
-      && has "no quotas" (z.catalogErrors { "p" = { properties.refquota = "1G"; }; })
-      && z.catalogErrors { "p" = { properties.quota = "none"; }; } == [ ]
+    }
+  )) "volume without volsize")
+  (check "zfs: quotas are refused, 'none' is allowed" (
+    has "no quotas" (
+      z.catalogErrors {
+        "p" = {
+          properties.quota = "10G";
+        };
+      }
     )
-    "quota rules"
-  )
-  (check "zfs: a reservation is allowed only on the airbag, and the airbag must not mount"
-    (
-      has "not an airbag" (z.catalogErrors { "p" = { properties.refreservation = "10G"; }; })
-      && has "must not mount" (z.catalogErrors {
+    && has "no quotas" (
+      z.catalogErrors {
+        "p" = {
+          properties.refquota = "1G";
+        };
+      }
+    )
+    &&
+      z.catalogErrors {
+        "p" = {
+          properties.quota = "none";
+        };
+      } == [ ]
+  ) "quota rules")
+  (check "zfs: a reservation is allowed only on the airbag, and the airbag must not mount" (
+    has "not an airbag" (
+      z.catalogErrors {
+        "p" = {
+          properties.refreservation = "10G";
+        };
+      }
+    )
+    && has "must not mount" (
+      z.catalogErrors {
         "p" = {
           airbag = true;
           properties.refreservation = "10G";
         };
-      })
-      && z.catalogErrors {
+      }
+    )
+    &&
+      z.catalogErrors {
         "p" = {
           airbag = true;
           properties = {
@@ -273,112 +293,126 @@ in
           };
         };
       } == [ ]
-    )
-    "airbag rules"
-  )
+  ) "airbag rules")
   (check "zfs: a boolean where a string belongs, an unknown enum value and a mistyped key are refused"
     (
-      has "non-empty string" (z.catalogErrors { "p" = { properties.atime = false; }; })
-      && has "not one of" (z.catalogErrors { "p" = { properties.atime = "yes"; }; })
-      && has "unknown key" (z.catalogErrors { "p" = { property = { }; }; })
+      has "non-empty string" (
+        z.catalogErrors {
+          "p" = {
+            properties.atime = false;
+          };
+        }
+      )
+      && has "not one of" (
+        z.catalogErrors {
+          "p" = {
+            properties.atime = "yes";
+          };
+        }
+      )
+      && has "unknown key" (
+        z.catalogErrors {
+          "p" = {
+            property = { };
+          };
+        }
+      )
       && has "not a valid dataset name" (z.catalogErrors { "p//a" = { }; })
     )
     "type rules"
   )
-  (check "zfs: nothing may sit below a volume, and a filesystem has no volsize"
-    (
-      has "below the volume" (z.catalogErrors {
+  (check "zfs: nothing may sit below a volume, and a filesystem has no volsize" (
+    has "below the volume" (
+      z.catalogErrors {
         "p" = { };
         "p/v" = {
           type = "volume";
         };
         "p/v/x" = { };
-      })
-      && has "sets volsize" (z.catalogErrors {
+      }
+    )
+    && has "sets volsize" (
+      z.catalogErrors {
         "p" = {
           properties.volsize = "1G";
         };
-      })
+      }
     )
-    "volume rules"
-  )
-  (check "zfs: create=manual and volumes cannot be made at install time"
-    (
-      has "create=manual" (z.check {
+  ) "volume rules")
+  (check "zfs: create=manual and volumes cannot be made at install time" (
+    has "create=manual" (
+      z.check {
         inherit catalog;
         demand = [ ];
         install = [ "tank/replica" ];
-      })
-      && has "volume" (z.check {
+      }
+    )
+    && has "volume" (
+      z.check {
         inherit catalog;
         demand = [ ];
         install = [ "tank/vols/v1" ];
-      })
+      }
     )
-    "install rules"
-  )
-  (check "zfs: one authority: the same dataset in two catalogs is an error, disjoint catalogs merge"
-    (
-      failed (z.mergeCatalogs [
+  ) "install rules")
+  (check "zfs: one authority: the same dataset in two catalogs is an error, disjoint catalogs merge" (
+    failed (
+      z.mergeCatalogs [
         { "p" = { }; }
         { "p" = { }; }
-      ])
-      && builtins.attrNames (z.mergeCatalogs [
-        { "p" = { }; }
-        { "q" = { }; }
-      ]) == [ "p" "q" ]
+      ]
     )
-    "mergeCatalogs"
-  )
+    &&
+      builtins.attrNames (
+        z.mergeCatalogs [
+          { "p" = { }; }
+          { "q" = { }; }
+        ]
+      ) == [
+        "p"
+        "q"
+      ]
+  ) "mergeCatalogs")
 
   # ── manifest ──
-  (check "zfs: the manifest lists the closure parent first and marks what was asked for"
-    (
-      map (d: d.name) man.datasets == z.closureOf {
-        demand = [
-          "tank/data/app2/sub"
-          "tank/sys/root"
-        ];
-        install = [ "tank/sys/nix" ];
-      }
-      && (byName "tank/data/app2/sub").demanded
-      && (byName "tank/sys/nix").demanded
-      && !(byName "tank/data").demanded
-      && !(byName "tank").demanded
-    )
-    "demanded flags"
-  )
-  (check "zfs: the manifest carries both the entry's own properties and the resolved ones"
-    (
-      (byName "tank/data/app2").own == {
-        recordsize = "16K";
-        compression = "lz4";
-      }
-      && (byName "tank/data/app2").effective.utf8only == "on"
-      && (byName "tank/data").own == { recordsize = "128K"; }
-      && (byName "tank/data/app2/sub").own == { }
-    )
-    "own/effective"
-  )
-  (check "zfs: the manifest names every catalog dataset and the runtime subtrees"
-    (
-      man.catalog == names (builtins.attrNames catalog)
-      && man.runtime == [ "tank/cache" ]
-      && man.pools == [ "tank" ]
-    )
-    "catalog and runtime lists"
-  )
-  (check "zfs: the manifest id is stable for the same input and changes with the mode"
-    (
-      man.id == (z.manifest {
-        inherit catalog;
-        demand = [
-          "tank/data/app2/sub"
-          "tank/sys/root"
-        ];
-        install = [ "tank/sys/nix" ];
-      }).id
-      && man.id != (z.manifest {
+  (check "zfs: the manifest lists the closure parent first and marks what was asked for" (
+    map (d: d.name) man.datasets == z.closureOf {
+      demand = [
+        "tank/data/app2/sub"
+        "tank/sys/root"
+      ];
+      install = [ "tank/sys/nix" ];
+    }
+    && (byName "tank/data/app2/sub").demanded
+    && (byName "tank/sys/nix").demanded
+    && !(byName "tank/data").demanded
+    && !(byName "tank").demanded
+  ) "demanded flags")
+  (check "zfs: the manifest carries both the entry's own properties and the resolved ones" (
+    (byName "tank/data/app2").own == {
+      recordsize = "16K";
+      compression = "lz4";
+    }
+    && (byName "tank/data/app2").effective.utf8only == "on"
+    && (byName "tank/data").own == { recordsize = "128K"; }
+    && (byName "tank/data/app2/sub").own == { }
+  ) "own/effective")
+  (check "zfs: the manifest names every catalog dataset and the runtime subtrees" (
+    man.catalog == names (builtins.attrNames catalog)
+    && man.runtime == [ "tank/cache" ]
+    && man.pools == [ "tank" ]
+  ) "catalog and runtime lists")
+  (check "zfs: the manifest id is stable for the same input and changes with the mode" (
+    man.id == (z.manifest {
+      inherit catalog;
+      demand = [
+        "tank/data/app2/sub"
+        "tank/sys/root"
+      ];
+      install = [ "tank/sys/nix" ];
+    }).id
+    &&
+      man.id != (z.manifest {
         inherit catalog;
         demand = [
           "tank/data/app2/sub"
@@ -387,9 +421,7 @@ in
         install = [ "tank/sys/nix" ];
         mode = "apply";
       }).id
-    )
-    "id"
-  )
+  ) "id")
 
   # ── disko ──
   (
@@ -404,13 +436,19 @@ in
         };
       };
     in
-    check "zfs: the disko rendering has the pool options, the root's -O set and the install datasets with explicit creation-time properties"
+    check
+      "zfs: the disko rendering has the pool options, the root's -O set and the install datasets with explicit creation-time properties"
       (
         d.type == "zpool"
         && d.options.ashift == "12"
         && d.rootFsOptions.casesensitivity == "mixed"
         && d.rootFsOptions.recordsize == "1M"
-        && builtins.attrNames d.datasets == [ "sys" "sys/nix" "sys/root" ]
+        &&
+          builtins.attrNames d.datasets == [
+            "sys"
+            "sys/nix"
+            "sys/root"
+          ]
         && d.datasets."sys/root".options.casesensitivity == "sensitive"
         && d.datasets."sys/root".options.utf8only == "off"
         && d.datasets."sys/root".options.acltype == "posixacl"
@@ -423,63 +461,50 @@ in
   )
 
   # ── the module ──
-  (check "zfs module: a valid declaration builds, with the service and the daily timer"
-    (
-      !buildFails { nixfs.zfs.demand = [ "tank/data/app1" ]; }
-      && svc.serviceConfig.Type == "oneshot"
-      && good.systemd.timers ? nixfs-zfs-converge
-      && good.systemd.timers.nixfs-zfs-converge.timerConfig.OnCalendar == "daily"
-    )
-    "service + timer"
-  )
-  (check "zfs module: the service reports by default and orders itself before the mount pass"
-    (
-      manifestJson.mode == "report"
-      && manifestJson.create
-      && lib.elem "zfs-mount.service" svc.before
-      && lib.elem "zfs-import.target" svc.after
-      && lib.hasInfix "converge --manifest" svc.serviceConfig.ExecStart
-      && lib.hasInfix "--status /var/lib/nixfs-zfs/status.json" svc.serviceConfig.ExecStart
-      && !(lib.hasInfix "--mount-created" svc.serviceConfig.ExecStart)
-    )
-    "mode=${manifestJson.mode}"
-  )
-  (check "zfs module: the manifest the service reads is the closure of demand and install"
-    (
-      map (d: d.name) manifestJson.datasets == good.nixfs.zfs.closure
-      && lib.elem "tank/data/app1" good.nixfs.zfs.closure
-      && lib.elem "tank/sys/root" good.nixfs.zfs.closure
-      && !(lib.elem "tank/data/app2" good.nixfs.zfs.closure)
-    )
-    "closure: ${toString good.nixfs.zfs.closure}"
-  )
-  (check "zfs module: an unknown demand fails the build"
-    (buildFails { nixfs.zfs.demand = [ "tank/data/nope" ]; })
-    "unknown demand"
-  )
-  (check "zfs module: an install dataset that is not in the catalog fails the build"
-    (buildFails { nixfs.zfs.install."tank/nope".mountpoint = "/"; })
-    "unknown install"
-  )
-  (check "zfs module: apply mode and create=false reach the manifest"
-    (
-      let
-        c = evalZfs {
-          nixfs.zfs = {
-            mode = "apply";
-            create = false;
-            failOnDrift = true;
-            interval = null;
-            demand = [ "tank/data/app1" ];
-          };
+  (check "zfs module: a valid declaration builds, with the service and the daily timer" (
+    !buildFails { nixfs.zfs.demand = [ "tank/data/app1" ]; }
+    && svc.serviceConfig.Type == "oneshot"
+    && good.systemd.timers ? nixfs-zfs-converge
+    && good.systemd.timers.nixfs-zfs-converge.timerConfig.OnCalendar == "daily"
+  ) "service + timer")
+  (check "zfs module: the service reports by default and orders itself before the mount pass" (
+    manifestJson.mode == "report"
+    && manifestJson.create
+    && lib.elem "zfs-mount.service" svc.before
+    && lib.elem "zfs-import.target" svc.after
+    && lib.hasInfix "converge --manifest" svc.serviceConfig.ExecStart
+    && lib.hasInfix "--status /var/lib/nixfs-zfs/status.json" svc.serviceConfig.ExecStart
+    && !(lib.hasInfix "--mount-created" svc.serviceConfig.ExecStart)
+  ) "mode=${manifestJson.mode}")
+  (check "zfs module: the manifest the service reads is the closure of demand and install" (
+    map (d: d.name) manifestJson.datasets == good.nixfs.zfs.closure
+    && lib.elem "tank/data/app1" good.nixfs.zfs.closure
+    && lib.elem "tank/sys/root" good.nixfs.zfs.closure
+    && !(lib.elem "tank/data/app2" good.nixfs.zfs.closure)
+  ) "closure: ${toString good.nixfs.zfs.closure}")
+  (check "zfs module: an unknown demand fails the build" (buildFails {
+    nixfs.zfs.demand = [ "tank/data/nope" ];
+  }) "unknown demand")
+  (check "zfs module: an install dataset that is not in the catalog fails the build" (buildFails {
+    nixfs.zfs.install."tank/nope".mountpoint = "/";
+  }) "unknown install")
+  (check "zfs module: apply mode and create=false reach the manifest" (
+    let
+      c = evalZfs {
+        nixfs.zfs = {
+          mode = "apply";
+          create = false;
+          failOnDrift = true;
+          interval = null;
+          demand = [ "tank/data/app1" ];
         };
-        m = builtins.fromJSON (builtins.readFile c.nixfs.zfs.manifestFile);
-      in
-      m.mode == "apply" && !m.create && m.failOnDrift && !(c.systemd.timers ? nixfs-zfs-converge)
-    )
-    "apply, no create, no timer"
-  )
-  (check "zfs module: without beforeMount the service mounts what it creates and does not order itself before zfs-mount"
+      };
+      m = builtins.fromJSON (builtins.readFile c.nixfs.zfs.manifestFile);
+    in
+    m.mode == "apply" && !m.create && m.failOnDrift && !(c.systemd.timers ? nixfs-zfs-converge)
+  ) "apply, no create, no timer")
+  (check
+    "zfs module: without beforeMount the service mounts what it creates and does not order itself before zfs-mount"
     (
       let
         c = evalZfs {
@@ -497,20 +522,13 @@ in
     )
     "beforeMount=false"
   )
-  (check "zfs module: the disko rendering is exposed per pool and the module writes no disko option"
-    (
-      good.nixfs.zfs.disko.tank.datasets."sys/root".mountpoint == "/"
-      && !(good ? disko)
-    )
-    "disko.tank"
-  )
-  (check "zfs module: disabled, it adds nothing"
-    (
-      let
-        c = evalZfs { nixfs.zfs.enable = lib.mkForce false; };
-      in
-      !(c.systemd.services ? nixfs-zfs-converge) && !(c.systemd.timers ? nixfs-zfs-converge)
-    )
-    "enable=false"
-  )
+  (check "zfs module: the disko rendering is exposed per pool and the module writes no disko option" (
+    good.nixfs.zfs.disko.tank.datasets."sys/root".mountpoint == "/" && !(good ? disko)
+  ) "disko.tank")
+  (check "zfs module: disabled, it adds nothing" (
+    let
+      c = evalZfs { nixfs.zfs.enable = lib.mkForce false; };
+    in
+    !(c.systemd.services ? nixfs-zfs-converge) && !(c.systemd.timers ? nixfs-zfs-converge)
+  ) "enable=false")
 ]

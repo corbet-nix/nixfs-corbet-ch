@@ -5,7 +5,9 @@
 # the shapes that matter: a content tree and a byte-exact tree with different creation-time
 # properties, a property-mounted root, a legacy mount, a runtime subtree, a volume, a dataset that
 # only the catalog knows, and the airbag.
-{ reserve ? "10M" }:
+{
+  reserve ? "10M",
+}:
 
 {
   pools.tank.options = {
