@@ -96,6 +96,8 @@ pkgs.testers.runNixOSTest {
   nodes = {
     machine = {
       imports = [ base ];
+      # The periodic run too: its timer must not close an ordering cycle with the early service.
+      nixfs.zfs.interval = lib.mkForce "daily";
       nixfs.zfs.demand = demandAll;
     };
     applier = {

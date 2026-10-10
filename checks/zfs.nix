@@ -466,6 +466,7 @@ in
     && svc.serviceConfig.Type == "oneshot"
     && good.systemd.timers ? nixfs-zfs-converge
     && good.systemd.timers.nixfs-zfs-converge.timerConfig.OnCalendar == "daily"
+    && good.systemd.timers.nixfs-zfs-converge.unitConfig.DefaultDependencies == false
   ) "service + timer")
   (check "zfs module: the service reports by default and orders itself before the mount pass" (
     manifestJson.mode == "report"

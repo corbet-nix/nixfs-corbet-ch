@@ -309,6 +309,15 @@ in
 
     systemd.timers.nixfs-zfs-converge = lib.mkIf (cfg.interval != null) {
       wantedBy = [ "timers.target" ];
+      # A timer is ordered before its service and, by default, after sysinit.target; with the service
+      # ordered before the mount pass that closes a cycle (found by systemd-analyze verify on a real
+      # machine's unit set). Drop the default dependencies exactly when the service has none.
+      before = lib.optionals cfg.beforeMount [
+        "timers.target"
+        "shutdown.target"
+      ];
+      conflicts = lib.optional cfg.beforeMount "shutdown.target";
+      unitConfig = lib.mkIf cfg.beforeMount { DefaultDependencies = false; };
       timerConfig = {
         OnCalendar = cfg.interval;
         Persistent = true;
