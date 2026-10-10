@@ -1,0 +1,123 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+# Declarative ZFS datasets (design note)
+
+Status: design, written before the code (rule A2). Names (`nixfs.zfs`, `nixfs-zfs`, file names) are
+working names; the family owner picks final ones.
+
+## Problem
+
+ZFS datasets are the one part of a host that nobody declares. A pool is built once, datasets are
+made by hand with `zfs create`, and the properties that matter most (`casesensitivity`,
+`normalization`, `utf8only`, `acltype`) cannot be repaired afterwards without recreating the
+dataset. Result: two machines meant to look alike drift apart, and a new machine copies whatever
+somebody remembers.
+
+## Model
+
+| Piece | What it is | Where it lives |
+|---|---|---|
+| **Catalog** | One tree per pool: every dataset the fleet knows, with the properties that differ from its parent. The authority for every dataset's properties. Generated once from a live pool, then edited by hand. | the inventory (data, private) |
+| **Demand** | The list of dataset names one machine needs, contributed by its class, services and apps. Nothing else is ever created on that machine. | the machine's configuration |
+| **Closure** | demand + install list + every ancestor up to the pool root | derived by `lib.zfs` |
+| **Mechanism** | validation, resolution, manifest, the converge service, the disko rendering | this repo (public) |
+
+The catalog is parameters, so it is not part of this repository. This repository carries only
+generic fixtures for its tests.
+
+## Catalog format
+
+```nix
+{
+  pools.solid.options = { ashift = "12"; autotrim = "on"; };     # zpool create -o   (disko, install time)
+  datasets = {
+    "solid" = { properties = { casesensitivity = "mixed"; normalization = "formC"; utf8only = "on";
+                               acltype = "nfsv4"; recordsize = "1M"; compression = "zstd"; }; };
+    "solid/apps" = { properties = { casesensitivity = "sensitive"; acltype = "posixacl"; }; };
+    "solid/apps/data" = { properties.recordsize = "32K"; };
+    "solid/apps/data/forgejo" = { };                              # inherits everything
+    "solid/apps/containers/k3s/containerd" = { children = "runtime"; };  # software creates the children
+  };
+}
+```
+
+| Entry key | Meaning | Default |
+|---|---|---|
+| `properties` | ZFS properties (strings, ZFS spelling) that differ from the parent's effective value | `{ }` |
+| `type` | `filesystem` or `volume` | `filesystem` |
+| `create` | `auto`, or `manual` (never created by the service, only reported; for datasets that need a human, such as an encrypted one) | `auto` |
+| `children` | `managed`, or `runtime` (descendants are made by software and are not reported as unexpected) | `managed` |
+| `airbag` | the only kind of dataset allowed a `(ref)reservation` (the pool reserve) | `false` |
+| `note` | free text | none |
+
+Inheritance follows ZFS: a child starts from the parent's effective properties. These are not
+inherited and so are not carried down: `canmount`, `quota`, `refquota`, `reservation`,
+`refreservation`, `volsize`, `volblocksize` and the `*_limit` family. `mountpoint` is derived like
+ZFS does (parent path plus the child's last segment).
+
+## Evaluation-time checks (a failed check fails the build)
+
+| # | Check | Why |
+|---|---|---|
+| 1 | every demanded name exists in the catalog | a typo must not become a dataset |
+| 2 | every catalog key has its parent in the catalog, one pool per name prefix, legal names | the tree is complete |
+| 3 | for every dataset in the closure the creation-time properties are fully specified after inheritance: `casesensitivity`, `normalization`, `utf8only`, `acltype` (filesystems); `volsize`, `volblocksize` (volumes) | they cannot be fixed later |
+| 4 | property values are strings from the known value sets for the closed enums | catches `true` for `on` |
+| 5 | no `quota`/`refquota` other than `none`; `reservation`/`refreservation` other than `none` only on an `airbag` dataset, which must not mount | house rule: no quotas, ever |
+| 6 | `manual` datasets are not on the install list | disko cannot make them either |
+| 7 | the same dataset is not defined by two catalog files | one authority |
+
+## Converge service (Rust, `nixfs-zfs converge`)
+
+Reads the manifest that Nix rendered (closure, parent first, each dataset with its own properties
+and its fully resolved effective properties). One systemd oneshot at boot (before the mount pass)
+plus an optional timer. Create-only, refuses on doubt.
+
+| Situation | Behaviour |
+|---|---|
+| dataset missing, `create=auto` | `zfs create -u` with the dataset's own catalog properties **and the creation-time properties and `acltype` set explicitly** (effective values), parent first; reads the creation-time properties back and reports `created-wrong` if they differ |
+| dataset missing, `create=manual` | reported, never created |
+| missing parent that is not demanded | created from the catalog first (the closure contains it) |
+| property differs, mutable and on the allow-list | **report-only mode (default): reported, not changed.** `apply` mode: `zfs set` (or `zfs inherit` when the catalog inherits and the live value is local), then re-read and verify |
+| property differs, creation-time | reported as `immutable`, never touched |
+| property differs, unsafe to change live (`mountpoint`, `canmount`, `acltype`, `readonly`, `longname`, shrinking `volsize`, anything not on the allow-list) | reported as `manual`, never touched, even in `apply` |
+| dataset exists, in the catalog, not demanded | reported as `present-undemanded`, untouched |
+| dataset exists, not in the catalog (outside a `runtime` subtree) | reported as `unexpected`, untouched |
+| pool missing or not `ONLINE`/`DEGRADED`; a name exists with another type; unparsable output; another run holds the lock | **refuse** that pool (or the run); nothing is created there |
+| `destroy`, `rename`, `unmount`, `rollback`, `promote`, `send`/`receive` | never in the code |
+| mounting | `zfs create -u` never mounts; after creation the service mounts exactly the datasets it created, and only if `canmount=on` and the mountpoint is a path other than `/` |
+
+Drift is compared on effective values (after inheritance), not on where a property is stored, so
+a redundant local value that equals the inherited one is not drift. Values are canonicalised before
+comparing (`1M` = `1048576`, `posixacl` = `posix`, `zstd-3` = `zstd`).
+
+Status: `/var/lib/nixfs-zfs/status.json` (schema 1: result, mode, counts, created, missing, drift
+with class and action, refusals, errors, manifest digest, timestamps) written atomically, plus an
+optional Prometheus textfile. Exit code: 0 when converged or when drift is only reported, 2 on
+refusal or error (`failOnDrift` makes drift fail too).
+
+## Module surface (`nixfs.zfs`)
+
+| Option | Type | Meaning |
+|---|---|---|
+| `enable` | bool | switch the dataset plane on |
+| `catalog` | catalog attrset (merges across files, duplicate keys fail) | the authority |
+| `demand` | list of dataset names | what this machine needs; many modules contribute |
+| `install` | attrs name → `{ mountpoint }` | the subset disko creates at install time (implied demand) |
+| `mode` | `report` (default) or `apply` | whether mutable drift is repaired |
+| `create` | bool, default true | allow creation of missing datasets |
+| `interval` | systemd calendar string or null | periodic drift report |
+| `failOnDrift` | bool | drift makes the unit fail |
+| `statusDir`, `prometheusFile` | path / null | status output |
+| `package` | package | the tool (built from this repo with the consumer's `pkgs`) |
+| `manifest`, `closure`, `disko` | read-only | what the service reads; the demanded closure; `disko.devices.zpool.<pool>` attribute sets to wire |
+
+The disko part is a plain read-only attribute set. The module never writes `disko.*` itself, so a
+host without disko is not forced to import it.
+
+## Tests
+
+| Layer | What |
+|---|---|
+| Nix eval (`nix flake check`) | catalog resolution, inheritance of non-inherited properties, mountpoint derivation, every failing check above, closure, manifest shape, disko rendering |
+| Rust unit tests (`cargo test`) | JSON, canonicalisation, drift classification, apply plan, status |
+| NixOS VM tests | create-only; creation-time properties correct at create; drift reported not fixed; apply mode fixes only the allow-list; unknown demand refused; a child under a missing parent creates the parent; the airbag reserve holds back space and releases it; a dataset outside the demand is untouched |
