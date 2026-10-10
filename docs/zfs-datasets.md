@@ -168,5 +168,5 @@ manifest, so a status can be matched to the configuration that produced it.
 | Layer | Result |
 |---|---|
 | `cargo test` | 40 tests: JSON, canonical values, manifest checks, planner (parent first, drift classes, inherit versus set, refusals, extras, volumes), executor against an in-memory pool (create-only, idempotent, report versus apply, immutables untouched, failed create, created-wrong), catalog generator |
-| `nix build .#checks.<system>.eval-tests` | 84 tests, 41 of them for this plane: resolution, the checks above, closure, manifest, disko rendering, the module through NixOS eval-config |
+| `nix build .#checks.<system>.eval-tests` | 84 tests, 35 of them for this plane (49 before): resolution, the checks above, closure, manifest, disko rendering, the module through NixOS eval-config |
 | `nix build .#zfs-vm-tests` | three VMs on real pools (OpenZFS from the pinned nixpkgs): create-only, creation-time properties correct although the live parent disagrees, a child under a missing parent creates the parents, volumes, the airbag (space held back, writes stop with the reserve still free, deleting works), strays and manual datasets untouched, drift reported and not fixed, apply mode repairs only the allow-list and verifies, a missing pool is refused while the other converges |
