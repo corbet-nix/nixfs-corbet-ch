@@ -198,6 +198,17 @@ in
       description = "The manifest as a file in the Nix store.";
     };
 
+    properties = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.attrsOf lib.types.str);
+      readOnly = true;
+      description = ''
+        The effective properties (after inheritance) of every dataset in the catalogs, for other
+        modules that need a fact about a dataset, such as its mountpoint:
+
+            config.nixfs.zfs.properties."solid/apps/dbs/postgres/shared".mountpoint
+      '';
+    };
+
     disko = lib.mkOption {
       type = lib.types.attrsOf lib.types.attrs;
       readOnly = true;
@@ -215,6 +226,7 @@ in
     nixfs.zfs.closure = if ok then map (d: d.name) manifest.datasets else [ ];
     nixfs.zfs.manifest = if ok then manifest else { };
     nixfs.zfs.manifestFile = if ok then manifestFile else pkgs.writeText "nixfs-zfs-manifest-invalid.json" "{}";
+    nixfs.zfs.properties = z.resolve catalog;
     nixfs.zfs.disko = lib.genAttrs installPools (
       pool:
       z.diskoPool {

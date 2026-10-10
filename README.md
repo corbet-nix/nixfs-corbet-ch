@@ -252,12 +252,53 @@ wanted, and — the property this project exists for — neither backend ever
 installs the same entry twice: an Arch host installs a selected entry from
 nixpkgs if and only if Arch has no package for it at all.
 
+## Declarative ZFS datasets (`nixosModules.zfs`)
+
+The other half of the filesystem plane: which ZFS datasets a machine has, with
+which properties. Three pieces, kept apart on purpose.
+
+| Piece | What | Lives in |
+|---|---|---|
+| **catalog** | a tree per pool, the authority for every dataset's properties; a child states only what differs from its parent | your inventory (data) |
+| **demand** | the datasets this machine uses, contributed by its class, services and apps; only these and their ancestors are ever created | the machine's configuration |
+| **converge service** | creates what is missing (all catalog properties at create time, the creation-time ones explicit), reports what differs, repairs only on request | this repository |
+
+```nix
+imports = [ inputs.nixfs.nixosModules.zfs ];
+nixfs.zfs = {
+  enable = true;
+  catalogs = [ ./catalog/zfs/solid.nix ];
+  demand = [ "solid/apps/data/forgejo" "solid/apps/dbs/postgres/pg18" ];
+  # mode = "report";   # the default: drift is reported, nothing is changed
+};
+```
+
+An unknown name in `demand`, or a creation-time property (`casesensitivity`,
+`normalization`, `utf8only`, `acltype`) that nobody specified, fails the build.
+The service never destroys, renames or unmounts anything, never touches a
+creation-time property of an existing dataset, and refuses a pool it cannot
+read. Its result is `/var/lib/nixfs-zfs/status.json` (and an optional
+Prometheus textfile). Full design, catalog format, the evaluation-time checks
+and the module options: [`docs/zfs-datasets.md`](docs/zfs-datasets.md).
+
+The install-time part (pool and OS datasets) comes from the same catalog as a
+read-only attribute set for disko: `disko.devices.zpool.solid =
+config.nixfs.zfs.disko.solid;`. The module never writes a `disko.*` option.
+
+The converge tool is `packages.<system>.nixfs-zfs` (Rust, no dependencies).
+`nixfs-zfs catalog` writes a first catalog from a recorded live pool;
+`nixfs-zfs converge --from-dump FILE` runs the comparison against a recording.
+The VM tests run real pools: `nix build .#zfs-vm-tests`.
+
 ## Scope
 
-nixfs installs tools. It does not mount anything, export anything, scrub
-anything, or watch anything: mounting is native `fileSystems`, sharing belongs to
-the NFS/CIFS layer, and periodic scrubs belong to whatever owns the pool. This is
-the userland you need in your hands, and nothing else.
+nixfs installs tools and declares datasets. It does not mount anything (the
+converge service mounts only a dataset it has just created, and only when the
+host asks it to), export anything, scrub anything, or watch anything: mounting
+is native `fileSystems`, sharing belongs to the NFS/CIFS layer, and periodic
+scrubs belong to whatever owns the pool. The ZFS *userland* stays absent from
+the toolchain above; the converge service uses `config.boot.zfs.package`, the
+one that matches the loaded kernel module.
 
 ## Status
 

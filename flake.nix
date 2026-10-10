@@ -71,6 +71,14 @@
       # The converge tool, for hosts that want it without the module.
       packages = forAllSystems (system: {
         nixfs-zfs = (pkgsFor system).callPackage ./pkgs/nixfs-zfs.nix { };
+
+        # NixOS VM tests against real pools. Heavy, so a package and not a check:
+        #   nix build .#zfs-vm-tests
+        zfs-vm-tests = import ./checks/zfs-vm.nix {
+          pkgs = pkgsFor system;
+          inherit lib;
+          zfsModule = self.nixosModules.zfs;
+        };
       });
 
       checks = forAllSystems (
