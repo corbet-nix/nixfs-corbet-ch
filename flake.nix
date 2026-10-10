@@ -53,6 +53,10 @@
       lib.catalogue = import ./lib/catalogue.nix { };
       lib.resolve = import ./lib/resolve.nix { inherit lib; };
 
+      # The pure half of the declarative ZFS dataset plane: catalog resolution, the checks, the
+      # manifest the converge tool reads, the disko rendering. See docs/zfs-datasets.md.
+      lib.zfs = import ./lib/zfs.nix { inherit lib; };
+
       # Every filesystem the catalogue knows, for the hosts that want the lot. Exported rather
       # than left to each consumer to hand-copy, so a format added here reaches them on the next
       # lock bump instead of silently missing from a list somebody typed once:

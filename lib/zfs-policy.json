@@ -30,6 +30,28 @@
     "volblocksize",
     "keylocation"
   ],
+  "volumeProperties": [
+    "compression",
+    "checksum",
+    "copies",
+    "dedup",
+    "logbias",
+    "primarycache",
+    "secondarycache",
+    "redundant_metadata",
+    "sync",
+    "readonly",
+    "snapdev",
+    "volmode",
+    "special_small_blocks",
+    "prefetch",
+    "volthreading",
+    "volsize",
+    "volblocksize",
+    "reservation",
+    "refreservation",
+    "snapshot_limit"
+  ],
   "neverSet": ["quota", "refquota", "filesystem_limit", "snapshot_limit"],
   "reservationOnlyOnAirbag": ["reservation", "refreservation"],
   "applySafe": [
