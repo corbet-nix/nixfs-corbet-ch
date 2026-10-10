@@ -130,7 +130,7 @@ pkgs.testers.runNixOSTest {
     # A stray the catalog does not know, and a parent that disagrees with the catalog on a
     # creation-time property: the child must still get the catalog's value, explicitly.
     machine.succeed("zfs create -o casesensitivity=sensitive tank/stray")
-    machine.succeed("zfs create -o normalization=none tank/data")
+    machine.succeed("zfs create -o normalization=none -o recordsize=128K tank/data")
     machine.succeed("systemctl start nixfs-zfs-converge.service")
     st = status(machine)
     print(st["counts"])
@@ -187,7 +187,7 @@ pkgs.testers.runNixOSTest {
     free = int(machine.succeed("zpool list -Hp -o free tank").strip())
     avail = int(machine.succeed("zfs get -Hp -o value available tank/data/app1").strip())
     assert free - avail >= 90 * 1024 * 1024, (free, avail)      # the reserve is held back from every dataset
-    machine.succeed("zfs set mountpoint=/tank/data/app1 tank/data/app1 && zfs mount tank/data/app1")
+    machine.succeed("zfs mount tank/data/app1")
     # Fill the pool: writes stop while the pool still has the reserve physically free.
     machine.execute("dd if=/dev/urandom of=/tank/data/app1/fill bs=1M count=600 2>/dev/null")
     machine.succeed("sync")
@@ -195,7 +195,7 @@ pkgs.testers.runNixOSTest {
     assert free_full >= 60 * 1024 * 1024, free_full
     machine.succeed("rm /tank/data/app1/fill")          # deleting works while full
     machine.succeed("sync")
-    machine.succeed("zfs inherit mountpoint tank/data/app1")
+    machine.succeed("zfs unmount tank/data/app1")
 
     # ── 3. drift is reported, not fixed ────────────────────────────────────────────────────
     machine.succeed("zfs set recordsize=4K tank/data/app2")
@@ -216,12 +216,12 @@ pkgs.testers.runNixOSTest {
 
     # ── 4. apply mode: only the allow-list, verified ───────────────────────────────────────
     applier.succeed("""${mkPool}""")
+    applier.succeed("zfs create -o normalization=none -o recordsize=128K tank/data")    # wrong at creation, stays wrong
     applier.succeed("systemctl start nixfs-zfs-converge.service")
     assert exists(applier, "tank/data/app2/sub")
     applier.succeed("zfs set recordsize=4K tank/data/app2")        # declared by the catalog: set back
     applier.succeed("zfs set recordsize=8K tank/data/app1")        # catalog inherits: inherit
     applier.succeed("zfs set mountpoint=/oops tank/sys/nix")       # unsafe: never applied
-    applier.succeed("zfs set canmount=off tank/data/app1")         # unsafe: never applied
     applier.succeed("systemctl start nixfs-zfs-converge.service")
     st = status(applier)
     assert st["mode"] == "apply"
@@ -229,14 +229,14 @@ pkgs.testers.runNixOSTest {
     assert prop(applier, "tank/data/app1", "recordsize") == "128K"
     assert src(applier, "tank/data/app1", "recordsize").startswith("inherited")
     assert prop(applier, "tank/sys/nix", "mountpoint") == "/oops"
-    assert prop(applier, "tank/data/app1", "canmount") == "off"
+    assert prop(applier, "tank/data", "normalization") == "none"   # creation-time: untouched even in apply mode
     done = {(a["dataset"], a["property"]): a for a in st["applied"]}
     assert done[("tank/data/app2", "recordsize")]["action"] == "set" and done[("tank/data/app2", "recordsize")]["verified"]
     assert done[("tank/data/app1", "recordsize")]["action"] == "inherit" and done[("tank/data/app1", "recordsize")]["verified"]
-    assert ("tank/sys/nix", "mountpoint") not in done and ("tank/data/app1", "canmount") not in done
+    assert ("tank/sys/nix", "mountpoint") not in done and ("tank/data", "normalization") not in done
     left = {(d["dataset"], d["property"]): d for d in st["drift"] if d["root"]}
     assert left[("tank/sys/nix", "mountpoint")]["class"] == "manual"
-    assert left[("tank/data/app1", "canmount")]["class"] == "manual"
+    assert left[("tank/data", "normalization")]["class"] == "immutable"
     assert not any(k[1] in ("recordsize",) for k in left), left
 
     # ── 5. one pool refused, the other still converges, the unit fails ─────────────────────
