@@ -471,6 +471,7 @@ in
     manifestJson.mode == "report"
     && manifestJson.create
     && lib.elem "zfs-mount.service" svc.before
+    && svc.unitConfig.DefaultDependencies == false
     && lib.elem "zfs-import.target" svc.after
     && lib.hasInfix "converge --manifest" svc.serviceConfig.ExecStart
     && lib.hasInfix "--status /var/lib/nixfs-zfs/status.json" svc.serviceConfig.ExecStart
@@ -517,6 +518,7 @@ in
         s = c.systemd.services.nixfs-zfs-converge;
       in
       !(lib.elem "zfs-mount.service" s.before)
+      && !(s.unitConfig ? DefaultDependencies)
       && lib.elem "import-cold.service" s.after
       && lib.hasInfix "--mount-created" s.serviceConfig.ExecStart
     )

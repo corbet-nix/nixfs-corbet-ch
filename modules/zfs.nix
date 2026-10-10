@@ -259,7 +259,15 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "zfs-import.target" ] ++ cfg.after;
       wants = [ "zfs-import.target" ];
-      before = lib.optional cfg.beforeMount "zfs-mount.service";
+      # Ordered before the mount pass, the unit sits in early boot and must not carry the default
+      # dependencies (After=basic.target would close an ordering cycle through local-fs.target, which
+      # systemd breaks by deleting other jobs -- found by the VM test, which now watches for it).
+      before = lib.optionals cfg.beforeMount [
+        "zfs-mount.service"
+        "shutdown.target"
+      ];
+      conflicts = lib.optional cfg.beforeMount "shutdown.target";
+      unitConfig = lib.mkIf cfg.beforeMount { DefaultDependencies = false; };
       path = [
         zfsPackage
         pkgs.util-linux

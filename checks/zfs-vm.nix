@@ -100,6 +100,8 @@ pkgs.testers.runNixOSTest {
     };
     applier = {
       imports = [ base ];
+      # Not ordered before the mount pass: the service mounts what it creates, itself.
+      nixfs.zfs.beforeMount = false;
       nixfs.zfs.mode = "apply";
       nixfs.zfs.demand = demandAll;
     };
@@ -118,6 +120,8 @@ pkgs.testers.runNixOSTest {
     start_all()
     for m in (machine, applier, refuser):
         m.wait_for_unit("multi-user.target")
+        # An ordering cycle makes systemd delete other jobs at boot: the service must not cause one.
+        m.fail("journalctl -b --no-pager | grep -i -e 'ordering cycle' -e 'deleted to break'")
 
     # ── 0. a pool that is not there: refused at boot, nothing invented ──────────────────────
     st = status(machine)
@@ -219,6 +223,14 @@ pkgs.testers.runNixOSTest {
     applier.succeed("zfs create -o normalization=none -o recordsize=128K tank/data")    # wrong at creation, stays wrong
     applier.succeed("systemctl start nixfs-zfs-converge.service")
     assert exists(applier, "tank/data/app2/sub")
+    # beforeMount=false: the service mounted exactly the filesystems it created whose mountpoint is
+    # an ordinary path; the property-mounted root and the legacy mount are left alone.
+    applier.succeed("findmnt /tank/data/app1")
+    applier.succeed("findmnt /tank/sys")
+    applier.fail("findmnt /tank/sys/root")
+    applier.fail("findmnt /tank/data/app1/nope")
+    cre = {c["name"]: c for c in status(applier)["created"]}
+    assert cre["tank/data/app1"]["mounted"] is True and cre["tank/sys/root"]["mounted"] is None, cre
     applier.succeed("zfs set recordsize=4K tank/data/app2")        # declared by the catalog: set back
     applier.succeed("zfs set recordsize=8K tank/data/app1")        # catalog inherits: inherit
     applier.succeed("zfs set mountpoint=/oops tank/sys/nix")       # unsafe: never applied
