@@ -33,7 +33,6 @@ pub struct Dataset {
     pub name: String,
     pub kind: Kind,
     pub auto_create: bool,
-    pub runtime_children: bool,
     pub airbag: bool,
     /// True when a machine asked for it; false when it is only an ancestor of something asked for.
     pub demanded: bool,
@@ -72,7 +71,11 @@ pub struct Manifest {
 }
 
 fn valid_component(c: &str) -> bool {
-    !c.is_empty() && c != "." && c != ".." && c.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
+    !c.is_empty()
+        && c != "."
+        && c != ".."
+        && c.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
 }
 
 pub fn valid_dataset_name(name: &str) -> bool {
@@ -82,7 +85,9 @@ pub fn valid_dataset_name(name: &str) -> bool {
 fn valid_property_name(p: &str) -> bool {
     !p.is_empty()
         && !p.starts_with('-')
-        && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.' | b':' | b'-'))
+        && p.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.' | b':' | b'-')
+        })
 }
 
 fn valid_property_value(v: &str) -> bool {
@@ -90,10 +95,14 @@ fn valid_property_value(v: &str) -> bool {
 }
 
 fn string_map(v: Option<&Json>, what: &str) -> Result<BTreeMap<String, String>, String> {
-    let obj = v.and_then(Json::as_obj).ok_or_else(|| format!("{what} is not an object"))?;
+    let obj = v
+        .and_then(Json::as_obj)
+        .ok_or_else(|| format!("{what} is not an object"))?;
     let mut out = BTreeMap::new();
     for (k, val) in obj {
-        let s = val.as_str().ok_or_else(|| format!("{what}.{k} is not a string"))?;
+        let s = val
+            .as_str()
+            .ok_or_else(|| format!("{what}.{k} is not a string"))?;
         if !valid_property_name(k) {
             return Err(format!("{what}: invalid property name '{k}'"));
         }
@@ -109,7 +118,11 @@ fn string_list(v: Option<&Json>, what: &str) -> Result<Vec<String>, String> {
     v.and_then(Json::as_arr)
         .ok_or_else(|| format!("{what} is not a list"))?
         .iter()
-        .map(|x| x.as_str().map(str::to_string).ok_or_else(|| format!("{what} holds a non-string")))
+        .map(|x| {
+            x.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| format!("{what} holds a non-string"))
+        })
         .collect()
 }
 
@@ -119,27 +132,47 @@ impl Manifest {
         if root.get("schema").and_then(Json::as_i64) != Some(1) {
             return Err("manifest: unsupported schema (expected 1)".into());
         }
-        let id = root.get("id").and_then(Json::as_str).unwrap_or("").to_string();
+        let id = root
+            .get("id")
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .to_string();
         let mode = match root.get("mode").and_then(Json::as_str) {
             Some("report") => Mode::Report,
             Some("apply") => Mode::Apply,
             other => return Err(format!("manifest: bad mode {other:?}")),
         };
-        let create = root.get("create").and_then(Json::as_bool).ok_or("manifest: 'create' is not a bool")?;
-        let fail_on_drift =
-            root.get("failOnDrift").and_then(Json::as_bool).ok_or("manifest: 'failOnDrift' is not a bool")?;
+        let create = root
+            .get("create")
+            .and_then(Json::as_bool)
+            .ok_or("manifest: 'create' is not a bool")?;
+        let fail_on_drift = root
+            .get("failOnDrift")
+            .and_then(Json::as_bool)
+            .ok_or("manifest: 'failOnDrift' is not a bool")?;
         let pools = string_list(root.get("pools"), "manifest.pools")?;
         if pools.is_empty() || pools.iter().any(|p| !valid_component(p)) {
             return Err("manifest: pools must be a non-empty list of pool names".into());
         }
-        let catalog: BTreeSet<String> = string_list(root.get("catalog"), "manifest.catalog")?.into_iter().collect();
+        let catalog: BTreeSet<String> = string_list(root.get("catalog"), "manifest.catalog")?
+            .into_iter()
+            .collect();
         let runtime = string_list(root.get("runtime"), "manifest.runtime")?;
 
         let mut datasets: Vec<Dataset> = Vec::new();
         let mut seen: BTreeSet<String> = BTreeSet::new();
-        for (i, d) in root.get("datasets").and_then(Json::as_arr).ok_or("manifest: datasets is not a list")?.iter().enumerate()
+        for (i, d) in root
+            .get("datasets")
+            .and_then(Json::as_arr)
+            .ok_or("manifest: datasets is not a list")?
+            .iter()
+            .enumerate()
         {
-            let name = d.get("name").and_then(Json::as_str).ok_or_else(|| format!("dataset #{i}: no name"))?.to_string();
+            let name = d
+                .get("name")
+                .and_then(Json::as_str)
+                .ok_or_else(|| format!("dataset #{i}: no name"))?
+                .to_string();
             if !valid_dataset_name(&name) {
                 return Err(format!("dataset '{name}': invalid name"));
             }
@@ -148,11 +181,16 @@ impl Manifest {
             }
             let pool = name.split('/').next().unwrap_or("");
             if !pools.iter().any(|p| p == pool) {
-                return Err(format!("dataset '{name}': pool '{pool}' is not in the manifest's pool list"));
+                return Err(format!(
+                    "dataset '{name}': pool '{pool}' is not in the manifest's pool list"
+                ));
             }
             if let Some(i) = name.rfind('/') {
                 if !seen.contains(&name[..i]) {
-                    return Err(format!("dataset '{name}': parent '{}' does not precede it", &name[..i]));
+                    return Err(format!(
+                        "dataset '{name}': parent '{}' does not precede it",
+                        &name[..i]
+                    ));
                 }
             }
             let kind = match d.get("type").and_then(Json::as_str) {
@@ -165,28 +203,36 @@ impl Manifest {
                 Some("manual") => false,
                 other => return Err(format!("dataset '{name}': bad create policy {other:?}")),
             };
-            let runtime_children = match d.get("children").and_then(Json::as_str) {
-                Some("managed") => false,
-                Some("runtime") => true,
+            match d.get("children").and_then(Json::as_str) {
+                Some("managed") | Some("runtime") => {}
                 other => return Err(format!("dataset '{name}': bad children policy {other:?}")),
-            };
-            let airbag = d.get("airbag").and_then(Json::as_bool).ok_or_else(|| format!("dataset '{name}': airbag is not a bool"))?;
-            let demanded =
-                d.get("demanded").and_then(Json::as_bool).ok_or_else(|| format!("dataset '{name}': demanded is not a bool"))?;
+            }
+            let airbag = d
+                .get("airbag")
+                .and_then(Json::as_bool)
+                .ok_or_else(|| format!("dataset '{name}': airbag is not a bool"))?;
+            let demanded = d
+                .get("demanded")
+                .and_then(Json::as_bool)
+                .ok_or_else(|| format!("dataset '{name}': demanded is not a bool"))?;
             let own = string_map(d.get("own"), &format!("dataset '{name}' own"))?;
             let effective = string_map(d.get("effective"), &format!("dataset '{name}' effective"))?;
 
             // Everything stated on the entry must also be in the resolved set, unchanged.
             for (k, v) in &own {
                 if effective.get(k) != Some(v) {
-                    return Err(format!("dataset '{name}': own property {k} is not reflected in the effective set"));
+                    return Err(format!(
+                        "dataset '{name}': own property {k} is not reflected in the effective set"
+                    ));
                 }
             }
             // Creation-time properties must be fully specified, or the dataset could be created wrong.
             let required: &[String] = policy.explicit_at_create(kind == Kind::Volume);
             for r in required {
                 if !effective.contains_key(r) {
-                    return Err(format!("dataset '{name}': creation-time property {r} is not specified"));
+                    return Err(format!(
+                        "dataset '{name}': creation-time property {r} is not specified"
+                    ));
                 }
             }
             if kind == Kind::Volume && !effective.contains_key("volsize") {
@@ -196,27 +242,52 @@ impl Manifest {
             for (k, v) in &effective {
                 let c = crate::canon::canon(k, v, policy);
                 if policy.never_set.contains(k) && c != "none" && c != "0" {
-                    return Err(format!("dataset '{name}': {k} is forbidden (no quotas, ever)"));
+                    return Err(format!(
+                        "dataset '{name}': {k} is forbidden (no quotas, ever)"
+                    ));
                 }
                 if policy.reservation_only_on_airbag.contains(k) && c != "none" && !airbag {
-                    return Err(format!("dataset '{name}': {k}={v} is only allowed on an airbag dataset"));
+                    return Err(format!(
+                        "dataset '{name}': {k}={v} is only allowed on an airbag dataset"
+                    ));
                 }
             }
-            datasets.push(Dataset { name, kind, auto_create, runtime_children, airbag, demanded, own, effective });
+            datasets.push(Dataset {
+                name,
+                kind,
+                auto_create,
+                airbag,
+                demanded,
+                own,
+                effective,
+            });
         }
         if datasets.is_empty() {
             return Err("manifest: no datasets".into());
         }
         for pool in &pools {
             if !seen.contains(pool) {
-                return Err(format!("manifest: pool root '{pool}' is not in the dataset list"));
+                return Err(format!(
+                    "manifest: pool root '{pool}' is not in the dataset list"
+                ));
             }
         }
-        Ok(Manifest { id, mode, create, fail_on_drift, pools, datasets, catalog, runtime })
+        Ok(Manifest {
+            id,
+            mode,
+            create,
+            fail_on_drift,
+            pools,
+            datasets,
+            catalog,
+            runtime,
+        })
     }
 
     pub fn is_under_runtime(&self, name: &str) -> bool {
-        self.runtime.iter().any(|r| name.len() > r.len() && name.starts_with(r.as_str()) && name.as_bytes()[r.len()] == b'/')
+        self.runtime.iter().any(|r| {
+            name.len() > r.len() && name.starts_with(r.as_str()) && name.as_bytes()[r.len()] == b'/'
+        })
     }
 }
 
@@ -271,12 +342,27 @@ pub mod tests {
 
     #[test]
     fn rejects_quota_and_stray_reservation() {
-        let r = mutated(|t| t.replace("\"mountpoint\":\"/tank/a/b\"", "\"mountpoint\":\"/tank/a/b\",\"quota\":\"10G\""));
+        let r = mutated(|t| {
+            t.replace(
+                "\"mountpoint\":\"/tank/a/b\"",
+                "\"mountpoint\":\"/tank/a/b\",\"quota\":\"10G\"",
+            )
+        });
         assert!(r.unwrap_err().contains("quota"));
-        let r = mutated(|t| t.replace("\"mountpoint\":\"/tank/a/b\"", "\"mountpoint\":\"/tank/a/b\",\"refreservation\":\"10G\""));
+        let r = mutated(|t| {
+            t.replace(
+                "\"mountpoint\":\"/tank/a/b\"",
+                "\"mountpoint\":\"/tank/a/b\",\"refreservation\":\"10G\"",
+            )
+        });
         assert!(r.unwrap_err().contains("airbag"));
         // 'none' is fine.
-        let ok = mutated(|t| t.replace("\"mountpoint\":\"/tank/a/b\"", "\"mountpoint\":\"/tank/a/b\",\"quota\":\"none\""));
+        let ok = mutated(|t| {
+            t.replace(
+                "\"mountpoint\":\"/tank/a/b\"",
+                "\"mountpoint\":\"/tank/a/b\",\"quota\":\"none\"",
+            )
+        });
         assert!(ok.is_ok());
     }
 

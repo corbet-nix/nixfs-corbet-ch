@@ -83,6 +83,7 @@ impl Json {
     }
 
     /// Compact form without whitespace.
+    #[cfg(test)]
     pub fn compact(&self) -> String {
         let mut out = String::new();
         write_value(self, None, &mut out);
@@ -205,7 +206,11 @@ fn write_value(v: &Json, indent: Option<usize>, out: &mut String) {
 }
 
 pub fn parse(text: &str) -> Result<Json, String> {
-    let mut p = Parser { s: text.as_bytes(), pos: 0, depth: 0 };
+    let mut p = Parser {
+        s: text.as_bytes(),
+        pos: 0,
+        depth: 0,
+    };
     p.skip_ws();
     let v = p.value()?;
     p.skip_ws();
@@ -288,15 +293,19 @@ impl<'a> Parser<'a> {
         if matches!(self.peek(), Some(b'.' | b'e' | b'E')) {
             return Err(self.err("fractions and exponents are not supported"));
         }
-        let text = std::str::from_utf8(&self.s[start..self.pos]).map_err(|_| self.err("bad number"))?;
-        text.parse::<i64>().map(Json::Int).map_err(|_| self.err("integer out of range"))
+        let text =
+            std::str::from_utf8(&self.s[start..self.pos]).map_err(|_| self.err("bad number"))?;
+        text.parse::<i64>()
+            .map(Json::Int)
+            .map_err(|_| self.err("integer out of range"))
     }
 
     fn hex4(&mut self) -> Result<u32, String> {
         if self.pos + 4 > self.s.len() {
             return Err(self.err("short \\u escape"));
         }
-        let h = std::str::from_utf8(&self.s[self.pos..self.pos + 4]).map_err(|_| self.err("bad \\u escape"))?;
+        let h = std::str::from_utf8(&self.s[self.pos..self.pos + 4])
+            .map_err(|_| self.err("bad \\u escape"))?;
         let v = u32::from_str_radix(h, 16).map_err(|_| self.err("bad \\u escape"))?;
         self.pos += 4;
         Ok(v)
@@ -446,7 +455,18 @@ mod tests {
 
     #[test]
     fn rejects_bad_input() {
-        for bad in ["", "{", "[1,]", "{\"a\":1,}", "01", "1.5", "{\"a\":1,\"a\":2}", "\"a\nb\"", "[1] x", "tru"] {
+        for bad in [
+            "",
+            "{",
+            "[1,]",
+            "{\"a\":1,}",
+            "01",
+            "1.5",
+            "{\"a\":1,\"a\":2}",
+            "\"a\nb\"",
+            "[1] x",
+            "tru",
+        ] {
             assert!(parse(bad).is_err(), "should reject {bad:?}");
         }
     }

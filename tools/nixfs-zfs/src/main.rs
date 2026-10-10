@@ -67,14 +67,6 @@ impl Args {
         }
     }
 
-    fn values(&mut self, name: &str) -> Result<Vec<String>, String> {
-        let mut out = Vec::new();
-        while let Some(v) = self.value(name)? {
-            out.push(v);
-        }
-        Ok(out)
-    }
-
     fn finish(self) -> Result<(), String> {
         if self.rest.is_empty() {
             Ok(())
@@ -136,7 +128,8 @@ fn converge(mut a: Args) -> Result<u8, String> {
     }
 
     let policy = policy::Policy::load()?;
-    let text = fs::read_to_string(&manifest_path).map_err(|e| format!("cannot read {manifest_path}: {e}"))?;
+    let text = fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("cannot read {manifest_path}: {e}"))?;
     let manifest = Manifest::parse(&text, &policy)?;
 
     let mode = if force_apply {
@@ -160,7 +153,12 @@ fn converge(mut a: Args) -> Result<u8, String> {
             let t = fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
             Box::new(zfs::DumpZfs::from_text(&t)?)
         }
-        None => Box::new(zfs::RealZfs { zfs: zfs_bin, zpool: zpool_bin, read_only, timeout: Duration::from_secs(300) }),
+        None => Box::new(zfs::RealZfs {
+            zfs: zfs_bin,
+            zpool: zpool_bin,
+            read_only,
+            timeout: Duration::from_secs(300),
+        }),
     };
     let ro = read_only || dump.is_some();
     if ro && mode == Mode::Apply {
@@ -168,10 +166,26 @@ fn converge(mut a: Args) -> Result<u8, String> {
     }
 
     let started = status::now_secs();
-    let report = exec::run(&manifest, backend.as_ref(), &policy, exec::RunOptions { mode, create: create && !ro, mount_created: mount_created && !ro });
+    let report = exec::run(
+        &manifest,
+        backend.as_ref(),
+        &policy,
+        exec::RunOptions {
+            mode,
+            create: create && !ro,
+            mount_created: mount_created && !ro,
+        },
+    );
     let finished = status::now_secs();
 
-    let info = status::RunInfo { started, finished, mode, create_enabled: create && !ro, read_only: ro, host: status::hostname() };
+    let info = status::RunInfo {
+        started,
+        finished,
+        mode,
+        create_enabled: create && !ro,
+        read_only: ro,
+        host: status::hostname(),
+    };
     let doc = status::to_json(&report, &manifest, &info);
     let mut write_errors = Vec::new();
     if let Some(p) = &status_path {
@@ -206,13 +220,24 @@ fn take_lock(path: &str) -> Result<fs::File, String> {
     if let Some(dir) = std::path::Path::new(path).parent() {
         let _ = fs::create_dir_all(dir);
     }
-    let f = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).map_err(|e| format!("cannot open lock {path}: {e}"))?;
-    f.try_lock().map_err(|_| format!("another run holds {path}; refusing to run concurrently"))?;
+    let f = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(|e| format!("cannot open lock {path}: {e}"))?;
+    f.try_lock()
+        .map_err(|_| format!("another run holds {path}; refusing to run concurrently"))?;
     Ok(f)
 }
 
 fn print_summary(r: &exec::Report, doc: &json::Json) {
-    let c = |k: &str| doc.get("counts").and_then(|c| c.get(k)).and_then(json::Json::as_i64).unwrap_or(0);
+    let c = |k: &str| {
+        doc.get("counts")
+            .and_then(|c| c.get(k))
+            .and_then(json::Json::as_i64)
+            .unwrap_or(0)
+    };
     println!(
         "nixfs-zfs: result={} mode={} closure={} present={} missing={} created={} drift(mutable={} manual={} immutable={}) applied={} undemanded={} unexpected={} refusals={} errors={}",
         r.result(),
@@ -267,7 +292,10 @@ fn print_summary(r: &exec::Report, doc: &json::Json) {
             a.property,
             a.action,
             a.verified,
-            a.error.as_ref().map(|e| format!(" error={e}")).unwrap_or_default()
+            a.error
+                .as_ref()
+                .map(|e| format!(" error={e}"))
+                .unwrap_or_default()
         );
     }
     for e in &r.errors {

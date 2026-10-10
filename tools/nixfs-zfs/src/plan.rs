@@ -113,16 +113,31 @@ pub fn gather(m: &Manifest, zfs: &dyn Zfs) -> Result<Snapshot, String> {
     }
 
     // Read the wanted properties of every wanted dataset that exists.
-    let props_wanted: Vec<String> =
-        m.datasets.iter().flat_map(|d| d.effective.keys().cloned()).collect::<BTreeSet<_>>().into_iter().filter(|p| !unsupported.contains(p)).collect();
+    let props_wanted: Vec<String> = m
+        .datasets
+        .iter()
+        .flat_map(|d| d.effective.keys().cloned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|p| !unsupported.contains(p))
+        .collect();
     let mut names: Vec<String> = Vec::new();
     for d in &m.datasets {
         if live.get(d.pool()).is_some_and(|l| l.contains_key(&d.name)) {
             names.push(d.name.clone());
         }
     }
-    let props = if names.is_empty() || props_wanted.is_empty() { Props::new() } else { zfs.get(&names, &props_wanted)? };
-    Ok(Snapshot { health, live, props, unsupported })
+    let props = if names.is_empty() || props_wanted.is_empty() {
+        Props::new()
+    } else {
+        zfs.get(&names, &props_wanted)?
+    };
+    Ok(Snapshot {
+        health,
+        live,
+        props,
+        unsupported,
+    })
 }
 
 fn drift_class(p: &Policy, d: &Dataset, prop: &str, want: &str, have: &str) -> DriftClass {
@@ -150,7 +165,11 @@ fn drift_class(p: &Policy, d: &Dataset, prop: &str, want: &str, have: &str) -> D
 pub fn plan(m: &Manifest, snap: &Snapshot, policy: &Policy, opts: &Options) -> Plan {
     let mut out = Plan::default();
     for pool in &m.pools {
-        let mut pp = PoolPlan { pool: pool.clone(), health: snap.health.get(pool).cloned().flatten(), ..Default::default() };
+        let mut pp = PoolPlan {
+            pool: pool.clone(),
+            health: snap.health.get(pool).cloned().flatten(),
+            ..Default::default()
+        };
         match pp.health.as_deref() {
             None => pp.refusal = Some(format!("pool '{pool}' is not imported or does not exist")),
             Some("ONLINE") | Some("DEGRADED") => {}
@@ -163,11 +182,19 @@ pub fn plan(m: &Manifest, snap: &Snapshot, policy: &Policy, opts: &Options) -> P
         let live = &snap.live[pool];
         // Datasets that exist or are about to exist; children of anything else are blocked.
         let mut available: BTreeSet<String> = BTreeSet::new();
-        let closure: BTreeSet<&str> = m.datasets.iter().filter(|d| d.pool() == pool).map(|d| d.name.as_str()).collect();
+        let closure: BTreeSet<&str> = m
+            .datasets
+            .iter()
+            .filter(|d| d.pool() == pool)
+            .map(|d| d.name.as_str())
+            .collect();
 
         for d in m.datasets.iter().filter(|d| d.pool() == pool) {
             if let Some(bad) = d.effective.keys().find(|k| snap.unsupported.contains(*k)) {
-                pp.notes.push(format!("{}: property {bad} is not known to this OpenZFS and is not compared", d.name));
+                pp.notes.push(format!(
+                    "{}: property {bad} is not known to this OpenZFS and is not compared",
+                    d.name
+                ));
             }
             match live.get(&d.name) {
                 Some(t) if t != d.kind.zfs_type() => {
@@ -184,12 +211,23 @@ pub fn plan(m: &Manifest, snap: &Snapshot, policy: &Policy, opts: &Options) -> P
                 None => {
                     let parent_ok = d.parent().is_none_or(|p| available.contains(p));
                     if !parent_ok {
-                        pp.missing.push(Missing { name: d.name.clone(), reason: "its parent is missing and cannot be created".into() });
+                        pp.missing.push(Missing {
+                            name: d.name.clone(),
+                            reason: "its parent is missing and cannot be created".into(),
+                        });
                     } else if !d.auto_create {
-                        pp.missing.push(Missing { name: d.name.clone(), reason: "create=manual: a human or another mechanism creates it".into() });
+                        pp.missing.push(Missing {
+                            name: d.name.clone(),
+                            reason: "create=manual: a human or another mechanism creates it".into(),
+                        });
                     } else if !opts.create {
-                        pp.missing.push(Missing { name: d.name.clone(), reason: "creation is disabled".into() });
-                    } else if let Some(bad) = d.effective.keys().find(|k| snap.unsupported.contains(*k)) {
+                        pp.missing.push(Missing {
+                            name: d.name.clone(),
+                            reason: "creation is disabled".into(),
+                        });
+                    } else if let Some(bad) =
+                        d.effective.keys().find(|k| snap.unsupported.contains(*k))
+                    {
                         pp.refused_datasets.push(Missing {
                             name: d.name.clone(),
                             reason: format!("this OpenZFS does not know property {bad}; refusing to create it without"),
@@ -250,7 +288,16 @@ fn compare(d: &Dataset, snap: &Snapshot, policy: &Policy, pp: &mut PoolPlan) {
         } else {
             Action::None
         };
-        pp.drift.push(Drift { dataset: d.name.clone(), property: prop.clone(), want: want.clone(), have, source, class, root, action });
+        pp.drift.push(Drift {
+            dataset: d.name.clone(),
+            property: prop.clone(),
+            want: want.clone(),
+            have,
+            source,
+            class,
+            root,
+            action,
+        });
     }
 }
 
@@ -263,8 +310,19 @@ pub fn create_spec(d: &Dataset, policy: &Policy) -> CreateSpec {
             props.insert(k.clone(), v.clone());
         }
     }
-    let volsize = if d.is_volume() { props.remove("volsize").or_else(|| d.effective.get("volsize").cloned()) } else { None };
-    CreateSpec { name: d.name.clone(), kind: d.kind, volsize, props: props.into_iter().collect() }
+    let volsize = if d.is_volume() {
+        props
+            .remove("volsize")
+            .or_else(|| d.effective.get("volsize").cloned())
+    } else {
+        None
+    };
+    CreateSpec {
+        name: d.name.clone(),
+        kind: d.kind,
+        volsize,
+        props: props.into_iter().collect(),
+    }
 }
 
 #[cfg(test)]
@@ -279,16 +337,27 @@ mod tests {
     }
 
     fn row(v: &str, s: &str) -> PropRow {
-        PropRow { value: v.into(), source: s.into() }
+        PropRow {
+            value: v.into(),
+            source: s.into(),
+        }
     }
 
     fn live_props(name: &str, rs: &str, src: &str) -> BTreeMap<String, PropRow> {
         let mut m = BTreeMap::new();
-        for (k, v) in [("casesensitivity", "mixed"), ("normalization", "formC"), ("utf8only", "on"), ("acltype", "nfsv4")] {
+        for (k, v) in [
+            ("casesensitivity", "mixed"),
+            ("normalization", "formC"),
+            ("utf8only", "on"),
+            ("acltype", "nfsv4"),
+        ] {
             m.insert(k.to_string(), row(v, "-"));
         }
         m.insert("recordsize".into(), row(rs, src));
-        m.insert("mountpoint".into(), row(&format!("/{name}"), "inherited from tank"));
+        m.insert(
+            "mountpoint".into(),
+            row(&format!("/{name}"), "inherited from tank"),
+        );
         m
     }
 
@@ -308,7 +377,10 @@ mod tests {
     #[test]
     fn missing_child_under_missing_parent_creates_the_parent_first() {
         let (m, p) = fixture();
-        let s = snap(&[("tank", "filesystem")], [("tank".to_string(), live_props("tank", "1048576", "local"))].into());
+        let s = snap(
+            &[("tank", "filesystem")],
+            [("tank".to_string(), live_props("tank", "1048576", "local"))].into(),
+        );
         let plan = plan(&m, &s, &p, &Options { create: true });
         let pp = &plan.pools[0];
         let names: Vec<&str> = pp.creates.iter().map(|c| c.name.as_str()).collect();
@@ -319,8 +391,13 @@ mod tests {
             assert!(a.props.iter().any(|(n, _)| n == k), "{k} missing on tank/a");
         }
         let b = &pp.creates[1];
-        assert!(b.props.contains(&("recordsize".to_string(), "128K".to_string())));
-        assert!(!b.props.iter().any(|(n, _)| n == "mountpoint"), "inherited mountpoint must not be passed");
+        assert!(b
+            .props
+            .contains(&("recordsize".to_string(), "128K".to_string())));
+        assert!(
+            !b.props.iter().any(|(n, _)| n == "mountpoint"),
+            "inherited mountpoint must not be passed"
+        );
     }
 
     #[test]
@@ -328,12 +405,22 @@ mod tests {
         let (m, p) = fixture();
         let mut props = Props::new();
         props.insert("tank".into(), live_props("tank", "1048576", "local"));
-        props.insert("tank/a".into(), live_props("tank/a", "1048576", "inherited from tank"));
+        props.insert(
+            "tank/a".into(),
+            live_props("tank/a", "1048576", "inherited from tank"),
+        );
         let mut b = live_props("tank/a/b", "4096", "local"); // declared 128K, live 4K
         b.insert("utf8only".into(), row("off", "-")); // creation-time drift
         b.insert("mountpoint".into(), row("/elsewhere", "local")); // unsafe to change
         props.insert("tank/a/b".into(), b);
-        let s = snap(&[("tank", "filesystem"), ("tank/a", "filesystem"), ("tank/a/b", "filesystem")], props);
+        let s = snap(
+            &[
+                ("tank", "filesystem"),
+                ("tank/a", "filesystem"),
+                ("tank/a/b", "filesystem"),
+            ],
+            props,
+        );
         let plan = plan(&m, &s, &p, &Options { create: true });
         let pp = &plan.pools[0];
         assert!(pp.creates.is_empty());
@@ -353,9 +440,20 @@ mod tests {
         props.insert("tank".into(), live_props("tank", "1048576", "local"));
         props.insert("tank/a".into(), live_props("tank/a", "8192", "local")); // catalog: inherits 1M
         props.insert("tank/a/b".into(), live_props("tank/a/b", "131072", "local"));
-        let s = snap(&[("tank", "filesystem"), ("tank/a", "filesystem"), ("tank/a/b", "filesystem")], props);
+        let s = snap(
+            &[
+                ("tank", "filesystem"),
+                ("tank/a", "filesystem"),
+                ("tank/a/b", "filesystem"),
+            ],
+            props,
+        );
         let plan = plan(&m, &s, &p, &Options { create: true });
-        let d = plan.pools[0].drift.iter().find(|d| d.dataset == "tank/a" && d.property == "recordsize").unwrap();
+        let d = plan.pools[0]
+            .drift
+            .iter()
+            .find(|d| d.dataset == "tank/a" && d.property == "recordsize")
+            .unwrap();
         assert_eq!(d.action, Action::Inherit);
         assert!(d.root);
     }
@@ -365,15 +463,33 @@ mod tests {
         let (m, p) = fixture();
         let mut props = Props::new();
         props.insert("tank".into(), live_props("tank", "65536", "local")); // root drifted
-        props.insert("tank/a".into(), live_props("tank/a", "65536", "inherited from tank"));
+        props.insert(
+            "tank/a".into(),
+            live_props("tank/a", "65536", "inherited from tank"),
+        );
         props.insert("tank/a/b".into(), live_props("tank/a/b", "131072", "local"));
-        let s = snap(&[("tank", "filesystem"), ("tank/a", "filesystem"), ("tank/a/b", "filesystem")], props);
+        let s = snap(
+            &[
+                ("tank", "filesystem"),
+                ("tank/a", "filesystem"),
+                ("tank/a/b", "filesystem"),
+            ],
+            props,
+        );
         let plan = plan(&m, &s, &p, &Options { create: true });
         let pp = &plan.pools[0];
-        let a = pp.drift.iter().find(|d| d.dataset == "tank/a" && d.property == "recordsize").unwrap();
+        let a = pp
+            .drift
+            .iter()
+            .find(|d| d.dataset == "tank/a" && d.property == "recordsize")
+            .unwrap();
         assert!(!a.root);
         assert_eq!(a.action, Action::None);
-        let r = pp.drift.iter().find(|d| d.dataset == "tank" && d.property == "recordsize").unwrap();
+        let r = pp
+            .drift
+            .iter()
+            .find(|d| d.dataset == "tank" && d.property == "recordsize")
+            .unwrap();
         assert!(r.root);
     }
 
@@ -399,7 +515,10 @@ mod tests {
         let pl = plan(&m, &s, &p, &Options { create: true });
         let pp = &pl.pools[0];
         assert_eq!(pp.refused_datasets.len(), 1);
-        assert!(pp.creates.is_empty(), "children of a refused dataset must not be created");
+        assert!(
+            pp.creates.is_empty(),
+            "children of a refused dataset must not be created"
+        );
         assert_eq!(pp.missing.len(), 1);
     }
 
@@ -408,10 +527,18 @@ mod tests {
         let (m, p) = fixture();
         let mut props = Props::new();
         props.insert("tank".into(), live_props("tank", "1048576", "local"));
-        props.insert("tank/a".into(), live_props("tank/a", "1048576", "inherited from tank"));
+        props.insert(
+            "tank/a".into(),
+            live_props("tank/a", "1048576", "inherited from tank"),
+        );
         props.insert("tank/a/b".into(), live_props("tank/a/b", "131072", "local"));
         let mut s = snap(
-            &[("tank", "filesystem"), ("tank/a", "filesystem"), ("tank/a/b", "filesystem"), ("tank/stray", "filesystem")],
+            &[
+                ("tank", "filesystem"),
+                ("tank/a", "filesystem"),
+                ("tank/a/b", "filesystem"),
+                ("tank/stray", "filesystem"),
+            ],
             props,
         );
         let pl = plan(&m, &s, &p, &Options { create: true });
@@ -424,7 +551,10 @@ mod tests {
         assert_eq!(pl.pools[0].present_undemanded, ["tank/stray"]);
         // Under a runtime subtree: ignored.
         m2.runtime.push("tank/a/b".into());
-        s.live.get_mut("tank").unwrap().insert("tank/a/b/layer1".into(), "filesystem".into());
+        s.live
+            .get_mut("tank")
+            .unwrap()
+            .insert("tank/a/b/layer1".into(), "filesystem".into());
         let pl = plan(&m2, &s, &p, &Options { create: true });
         assert!(pl.pools[0].unexpected.is_empty());
     }
@@ -432,7 +562,10 @@ mod tests {
     #[test]
     fn creation_disabled_reports_missing() {
         let (m, p) = fixture();
-        let s = snap(&[("tank", "filesystem")], [("tank".to_string(), live_props("tank", "1048576", "local"))].into());
+        let s = snap(
+            &[("tank", "filesystem")],
+            [("tank".to_string(), live_props("tank", "1048576", "local"))].into(),
+        );
         let pl = plan(&m, &s, &p, &Options { create: false });
         assert!(pl.pools[0].creates.is_empty());
         assert_eq!(pl.pools[0].missing.len(), 2);
@@ -445,13 +578,18 @@ mod tests {
             name: "tank/v".into(),
             kind: crate::model::Kind::Volume,
             auto_create: true,
-            runtime_children: false,
             airbag: false,
             demanded: true,
             own: BTreeMap::new(),
             effective: BTreeMap::new(),
         };
-        assert_eq!(drift_class(&p, &d, "volsize", "2G", "1G"), DriftClass::Mutable);
-        assert_eq!(drift_class(&p, &d, "volsize", "1G", "2G"), DriftClass::Manual);
+        assert_eq!(
+            drift_class(&p, &d, "volsize", "2G", "1G"),
+            DriftClass::Mutable
+        );
+        assert_eq!(
+            drift_class(&p, &d, "volsize", "1G", "2G"),
+            DriftClass::Manual
+        );
     }
 }

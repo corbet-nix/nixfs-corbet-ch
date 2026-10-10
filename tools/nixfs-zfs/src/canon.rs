@@ -34,9 +34,16 @@ pub fn format_size(bytes: u128) -> String {
     if bytes == 0 {
         return "0".to_string();
     }
-    let units = [("E", 60), ("P", 50), ("T", 40), ("G", 30), ("M", 20), ("K", 10)];
+    let units = [
+        ("E", 60),
+        ("P", 50),
+        ("T", 40),
+        ("G", 30),
+        ("M", 20),
+        ("K", 10),
+    ];
     for (name, shift) in units {
-        if bytes % (1u128 << shift) == 0 {
+        if bytes.is_multiple_of(1u128 << shift) {
             return format!("{}{}", bytes >> shift, name);
         }
     }
@@ -46,9 +53,16 @@ pub fn format_size(bytes: u128) -> String {
 pub fn canon(prop: &str, value: &str, policy: &Policy) -> String {
     let v = value.trim();
     if policy.size_properties.contains(prop) {
-        let zero_means_none = matches!(prop, "quota" | "refquota" | "reservation" | "refreservation");
+        let zero_means_none = matches!(
+            prop,
+            "quota" | "refquota" | "reservation" | "refreservation"
+        );
         if v == "none" || (zero_means_none && v == "0") {
-            return if zero_means_none { "none".to_string() } else { v.to_string() };
+            return if zero_means_none {
+                "none".to_string()
+            } else {
+                v.to_string()
+            };
         }
         return match parse_size(v) {
             Some(b) => b.to_string(),
@@ -88,14 +102,26 @@ mod tests {
     #[test]
     fn canonical_values_match_between_spellings() {
         let p = p();
-        assert_eq!(canon("recordsize", "1M", &p), canon("recordsize", "1048576", &p));
+        assert_eq!(
+            canon("recordsize", "1M", &p),
+            canon("recordsize", "1048576", &p)
+        );
         assert_eq!(canon("quota", "none", &p), canon("quota", "0", &p));
         assert_eq!(canon("refreservation", "10G", &p), "10737418240");
         assert_eq!(canon("special_small_blocks", "0", &p), "0");
-        assert_eq!(canon("acltype", "posixacl", &p), canon("acltype", "posix", &p));
-        assert_eq!(canon("compression", "zstd-3", &p), canon("compression", "zstd", &p));
+        assert_eq!(
+            canon("acltype", "posixacl", &p),
+            canon("acltype", "posix", &p)
+        );
+        assert_eq!(
+            canon("compression", "zstd-3", &p),
+            canon("compression", "zstd", &p)
+        );
         assert_eq!(canon("compression", "zstd-19", &p), "zstd-19");
         assert_eq!(canon("xattr", "on", &p), canon("xattr", "sa", &p));
-        assert_ne!(canon("compression", "lz4", &p), canon("compression", "zstd", &p));
+        assert_ne!(
+            canon("compression", "lz4", &p),
+            canon("compression", "zstd", &p)
+        );
     }
 }

@@ -50,7 +50,11 @@ pub struct Report {
 
 impl Report {
     pub fn drift_roots(&self) -> impl Iterator<Item = &Drift> {
-        self.plan.pools.iter().flat_map(|p| p.drift.iter()).filter(|d| d.root)
+        self.plan
+            .pools
+            .iter()
+            .flat_map(|p| p.drift.iter())
+            .filter(|d| d.root)
     }
 
     pub fn missing_count(&self) -> usize {
@@ -75,10 +79,16 @@ fn refusals_of(plan: &Plan) -> Vec<Refusal> {
     let mut r = Vec::new();
     for p in &plan.pools {
         if let Some(why) = &p.refusal {
-            r.push(Refusal { scope: p.pool.clone(), reason: why.clone() });
+            r.push(Refusal {
+                scope: p.pool.clone(),
+                reason: why.clone(),
+            });
         }
         for d in &p.refused_datasets {
-            r.push(Refusal { scope: d.name.clone(), reason: d.reason.clone() });
+            r.push(Refusal {
+                scope: d.name.clone(),
+                reason: d.reason.clone(),
+            });
         }
     }
     r
@@ -88,14 +98,31 @@ fn should_mount(d: &Dataset) -> bool {
     if d.is_volume() {
         return false;
     }
-    let canmount = d.effective.get("canmount").map(String::as_str).unwrap_or("on");
-    let mp = d.effective.get("mountpoint").map(String::as_str).unwrap_or("");
+    let canmount = d
+        .effective
+        .get("canmount")
+        .map(String::as_str)
+        .unwrap_or("on");
+    let mp = d
+        .effective
+        .get("mountpoint")
+        .map(String::as_str)
+        .unwrap_or("");
     canmount == "on" && mp.starts_with('/') && mp != "/"
 }
 
 pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Report {
-    let mut report = Report { plan: Plan::default(), created: vec![], applied: vec![], refusals: vec![], errors: vec![], warnings: vec![] };
-    let popts = Options { create: opts.create };
+    let mut report = Report {
+        plan: Plan::default(),
+        created: vec![],
+        applied: vec![],
+        refusals: vec![],
+        errors: vec![],
+        warnings: vec![],
+    };
+    let popts = Options {
+        create: opts.create,
+    };
 
     let snap = match gather(m, zfs) {
         Ok(s) => s,
@@ -107,7 +134,8 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
     let first = plan(m, &snap, policy, &popts);
 
     let mut changed = false;
-    let by_name: BTreeMap<&str, &Dataset> = m.datasets.iter().map(|d| (d.name.as_str(), d)).collect();
+    let by_name: BTreeMap<&str, &Dataset> =
+        m.datasets.iter().map(|d| (d.name.as_str(), d)).collect();
 
     // 1. Create. Parent first, stop a pool at its first failure.
     for pp in &first.pools {
@@ -116,7 +144,9 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
         }
         for spec in &pp.creates {
             if let Err(e) = zfs.create(spec) {
-                report.errors.push(format!("zfs create {} failed: {e}", spec.name));
+                report
+                    .errors
+                    .push(format!("zfs create {} failed: {e}", spec.name));
                 break;
             }
             changed = true;
@@ -127,7 +157,11 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
                 Ok(got) => {
                     for k in &check {
                         let want = d.effective.get(k).map(String::as_str).unwrap_or("");
-                        let have = got.get(&spec.name).and_then(|r| r.get(k)).map(|r| r.value.as_str()).unwrap_or("?");
+                        let have = got
+                            .get(&spec.name)
+                            .and_then(|r| r.get(k))
+                            .map(|r| r.value.as_str())
+                            .unwrap_or("?");
                         if canon(k, want, policy) != canon(k, have, policy) {
                             report.errors.push(format!(
                                 "created-wrong: {} has {k}={have}, the catalog says {want}; it cannot be fixed without recreating the dataset",
@@ -136,7 +170,10 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
                         }
                     }
                 }
-                Err(e) => report.errors.push(format!("cannot verify {} after creating it: {e}", spec.name)),
+                Err(e) => report.errors.push(format!(
+                    "cannot verify {} after creating it: {e}",
+                    spec.name
+                )),
             }
             let mut mounted = None;
             if opts.mount_created && should_mount(d) {
@@ -144,11 +181,17 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
                     Ok(()) => mounted = Some(true),
                     Err(e) => {
                         mounted = Some(false);
-                        report.warnings.push(format!("created {} but could not mount it: {e}", spec.name));
+                        report
+                            .warnings
+                            .push(format!("created {} but could not mount it: {e}", spec.name));
                     }
                 }
             }
-            report.created.push(Created { name: spec.name.clone(), props: spec.props.clone(), mounted });
+            report.created.push(Created {
+                name: spec.name.clone(),
+                props: spec.props.clone(),
+                mounted,
+            });
         }
     }
 
@@ -158,7 +201,9 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
             match gather(m, zfs) {
                 Ok(s) => Some(plan(m, &s, policy, &popts)),
                 Err(e) => {
-                    report.errors.push(format!("cannot re-read the pools after creating: {e}"));
+                    report
+                        .errors
+                        .push(format!("cannot re-read the pools after creating: {e}"));
                     None
                 }
             }
@@ -170,7 +215,11 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
             if pp.refusal.is_some() {
                 continue;
             }
-            for d in pp.drift.iter().filter(|d| d.class == DriftClass::Mutable && d.root) {
+            for d in pp
+                .drift
+                .iter()
+                .filter(|d| d.class == DriftClass::Mutable && d.root)
+            {
                 let (label, res) = match &d.action {
                     Action::Set(v) => ("set", zfs.set(&d.dataset, &d.property, v)),
                     Action::Inherit => ("inherit", zfs.inherit(&d.dataset, &d.property)),
@@ -188,7 +237,13 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
             }
         }
         for a in report.applied.iter().filter(|a| a.error.is_some()) {
-            report.errors.push(format!("{} {} {} failed: {}", a.action, a.dataset, a.property, a.error.clone().unwrap_or_default()));
+            report.errors.push(format!(
+                "{} {} {} failed: {}",
+                a.action,
+                a.dataset,
+                a.property,
+                a.error.clone().unwrap_or_default()
+            ));
         }
     }
 
@@ -206,9 +261,16 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
     };
     // An applied change counts as verified when the dataset no longer drifts on that property.
     for a in report.applied.iter_mut().filter(|a| a.error.is_none()) {
-        a.verified = !final_plan.pools.iter().flat_map(|p| p.drift.iter()).any(|d| d.dataset == a.dataset && d.property == a.property);
+        a.verified = !final_plan
+            .pools
+            .iter()
+            .flat_map(|p| p.drift.iter())
+            .any(|d| d.dataset == a.dataset && d.property == a.property);
         if !a.verified {
-            report.errors.push(format!("{} {}: still differs after {}", a.dataset, a.property, a.action));
+            report.errors.push(format!(
+                "{} {}: still differs after {}",
+                a.dataset, a.property, a.action
+            ));
         }
     }
     report.refusals = refusals_of(&final_plan);
@@ -232,22 +294,41 @@ pub mod fake {
         pub mounts: Vec<String>,
     }
 
+    type Local = BTreeMap<String, String>;
+
     pub struct FakeZfs {
         pub health: BTreeMap<String, String>,
         /// name -> (type, local properties)
-        pub datasets: RefCell<BTreeMap<String, (String, BTreeMap<String, String>)>>,
+        pub datasets: RefCell<BTreeMap<String, (String, Local)>>,
         pub calls: RefCell<Calls>,
         pub fail_create: Option<String>,
         /// Make `zfs create` ignore one creation-time property (to prove created-wrong is caught).
         pub corrupt_on_create: Option<(String, String)>,
     }
 
-    const NON_INHERITED: &[&str] = &["canmount", "quota", "refquota", "reservation", "refreservation", "volsize", "volblocksize"];
+    const NON_INHERITED: &[&str] = &[
+        "canmount",
+        "quota",
+        "refquota",
+        "reservation",
+        "refreservation",
+        "volsize",
+        "volblocksize",
+    ];
 
     impl FakeZfs {
         pub fn new(pool: &str, root_props: &[(&str, &str)]) -> FakeZfs {
             let mut ds = BTreeMap::new();
-            ds.insert(pool.to_string(), ("filesystem".to_string(), root_props.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()));
+            ds.insert(
+                pool.to_string(),
+                (
+                    "filesystem".to_string(),
+                    root_props
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                ),
+            );
             FakeZfs {
                 health: [(pool.to_string(), "ONLINE".to_string())].into(),
                 datasets: RefCell::new(ds),
@@ -258,26 +339,47 @@ pub mod fake {
         }
 
         pub fn add(&self, name: &str, ty: &str, props: &[(&str, &str)]) {
-            self.datasets
-                .borrow_mut()
-                .insert(name.to_string(), (ty.to_string(), props.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()));
+            self.datasets.borrow_mut().insert(
+                name.to_string(),
+                (
+                    ty.to_string(),
+                    props
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                ),
+            );
         }
 
         fn resolve(&self, name: &str, prop: &str) -> PropRow {
             let ds = self.datasets.borrow();
             if let Some((_, local)) = ds.get(name) {
                 if let Some(v) = local.get(prop) {
-                    let src = if ["casesensitivity", "normalization", "utf8only"].contains(&prop) { "-" } else { "local" };
-                    return PropRow { value: v.clone(), source: src.into() };
+                    let src = if ["casesensitivity", "normalization", "utf8only"].contains(&prop) {
+                        "-"
+                    } else {
+                        "local"
+                    };
+                    return PropRow {
+                        value: v.clone(),
+                        source: src.into(),
+                    };
                 }
             }
-            if !NON_INHERITED.contains(&prop) && prop != "casesensitivity" && prop != "normalization" && prop != "utf8only" {
+            if !NON_INHERITED.contains(&prop)
+                && prop != "casesensitivity"
+                && prop != "normalization"
+                && prop != "utf8only"
+            {
                 let mut cur = name.to_string();
                 while let Some(i) = cur.rfind('/') {
                     cur.truncate(i);
                     if let Some((_, l)) = ds.get(&cur) {
                         if let Some(v) = l.get(prop) {
-                            return PropRow { value: v.clone(), source: format!("inherited from {cur}") };
+                            return PropRow {
+                                value: v.clone(),
+                                source: format!("inherited from {cur}"),
+                            };
                         }
                     }
                 }
@@ -287,7 +389,10 @@ pub mod fake {
                 "quota" | "refquota" | "reservation" | "refreservation" => "0",
                 _ => "-",
             };
-            PropRow { value: default.into(), source: "default".into() }
+            PropRow {
+                value: default.into(),
+                source: "default".into(),
+            }
         }
     }
 
@@ -314,7 +419,9 @@ pub mod fake {
                     return Err(format!("dataset does not exist: {n}"));
                 }
                 for p in props {
-                    out.entry(n.clone()).or_default().insert(p.clone(), self.resolve(n, p));
+                    out.entry(n.clone())
+                        .or_default()
+                        .insert(p.clone(), self.resolve(n, p));
                 }
             }
             Ok(out)
@@ -344,8 +451,14 @@ pub mod fake {
                     local.insert(k.into(), v);
                 }
             }
-            let ty = if spec.kind == Kind::Volume { "volume" } else { "filesystem" };
-            self.datasets.borrow_mut().insert(spec.name.clone(), (ty.into(), local));
+            let ty = if spec.kind == Kind::Volume {
+                "volume"
+            } else {
+                "filesystem"
+            };
+            self.datasets
+                .borrow_mut()
+                .insert(spec.name.clone(), (ty.into(), local));
             self.calls.borrow_mut().creates.push(spec.name.clone());
             Ok(())
         }
@@ -353,14 +466,20 @@ pub mod fake {
             let mut ds = self.datasets.borrow_mut();
             let e = ds.get_mut(name).ok_or("no such dataset")?;
             e.1.insert(prop.into(), value.into());
-            self.calls.borrow_mut().sets.push((name.into(), prop.into(), value.into()));
+            self.calls
+                .borrow_mut()
+                .sets
+                .push((name.into(), prop.into(), value.into()));
             Ok(())
         }
         fn inherit(&self, name: &str, prop: &str) -> Result<(), String> {
             let mut ds = self.datasets.borrow_mut();
             let e = ds.get_mut(name).ok_or("no such dataset")?;
             e.1.remove(prop);
-            self.calls.borrow_mut().inherits.push((name.into(), prop.into()));
+            self.calls
+                .borrow_mut()
+                .inherits
+                .push((name.into(), prop.into()));
             Ok(())
         }
         fn mount(&self, name: &str) -> Result<(), String> {
@@ -372,7 +491,9 @@ pub mod fake {
     impl FakeZfs {
         fn resolve_creation(&self, parent: &str, prop: &str) -> String {
             let ds = self.datasets.borrow();
-            ds.get(parent).and_then(|(_, l)| l.get(prop).cloned()).unwrap_or_default()
+            ds.get(parent)
+                .and_then(|(_, l)| l.get(prop).cloned())
+                .unwrap_or_default()
         }
     }
 }
@@ -398,7 +519,11 @@ mod tests {
     }
 
     fn opts(mode: Mode) -> RunOptions {
-        RunOptions { mode, create: true, mount_created: true }
+        RunOptions {
+            mode,
+            create: true,
+            mount_created: true,
+        }
     }
 
     #[test]
@@ -440,7 +565,9 @@ mod tests {
         assert!(z.calls.borrow().sets.is_empty());
         assert_eq!(r.drift_roots().count(), 1);
         assert!(r.applied.is_empty());
-        let live = z.get(&["tank/a/b".to_string()], &["recordsize".to_string()]).unwrap();
+        let live = z
+            .get(&["tank/a/b".to_string()], &["recordsize".to_string()])
+            .unwrap();
         assert_eq!(live["tank/a/b"]["recordsize"].value, "4K");
     }
 
@@ -455,8 +582,18 @@ mod tests {
         z.calls.borrow_mut().sets.clear();
         let r = run(&m, &z, &p, opts(Mode::Apply));
         let c = z.calls.borrow();
-        assert_eq!(c.sets, [("tank/a/b".to_string(), "recordsize".to_string(), "128K".to_string())]);
-        assert_eq!(c.inherits, [("tank/a".to_string(), "recordsize".to_string())]);
+        assert_eq!(
+            c.sets,
+            [(
+                "tank/a/b".to_string(),
+                "recordsize".to_string(),
+                "128K".to_string()
+            )]
+        );
+        assert_eq!(
+            c.inherits,
+            [("tank/a".to_string(), "recordsize".to_string())]
+        );
         assert!(r.applied.iter().all(|a| a.verified), "{:?}", r.applied);
         // The mountpoint drift stays, as a manual item.
         let left: Vec<_> = r.drift_roots().collect();
@@ -470,7 +607,16 @@ mod tests {
     fn immutable_drift_is_never_touched_even_in_apply_mode() {
         let (m, p) = setup();
         let z = FakeZfs::new("tank", ROOT);
-        z.add("tank/a", "filesystem", &[("casesensitivity", "sensitive"), ("normalization", "none"), ("utf8only", "off"), ("acltype", "nfsv4")]);
+        z.add(
+            "tank/a",
+            "filesystem",
+            &[
+                ("casesensitivity", "sensitive"),
+                ("normalization", "none"),
+                ("utf8only", "off"),
+                ("acltype", "nfsv4"),
+            ],
+        );
         let r = run(&m, &z, &p, opts(Mode::Apply));
         let c = z.calls.borrow();
         assert!(c.sets.is_empty() && c.inherits.is_empty());
@@ -511,7 +657,16 @@ mod tests {
     fn create_disabled_only_reports() {
         let (m, p) = setup();
         let z = FakeZfs::new("tank", ROOT);
-        let r = run(&m, &z, &p, RunOptions { mode: Mode::Report, create: false, mount_created: false });
+        let r = run(
+            &m,
+            &z,
+            &p,
+            RunOptions {
+                mode: Mode::Report,
+                create: false,
+                mount_created: false,
+            },
+        );
         assert!(z.calls.borrow().creates.is_empty());
         assert_eq!(r.missing_count(), 2);
         assert_eq!(r.result(), "drift");

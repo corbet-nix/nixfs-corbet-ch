@@ -27,15 +27,25 @@ pub fn rfc3339(secs: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem % 3600) / 60, rem % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
 }
 
 pub fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 pub fn hostname() -> String {
-    fs::read_to_string("/proc/sys/kernel/hostname").map(|s| s.trim().to_string()).unwrap_or_default()
+    fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 pub struct RunInfo {
@@ -61,9 +71,7 @@ pub fn to_json(r: &Report, m: &Manifest, info: &RunInfo) -> Json {
     let (mut mutable, mut manual, mut immutable, mut inherited) = (0usize, 0usize, 0usize, 0usize);
     let mut present = 0usize;
     for p in &r.plan.pools {
-        let result = if p.refusal.is_some() {
-            "refused"
-        } else if !p.refused_datasets.is_empty() {
+        let result = if p.refusal.is_some() || !p.refused_datasets.is_empty() {
             "refused"
         } else if p.drift.iter().any(|d| d.root) || !p.missing.is_empty() {
             "drift"
@@ -73,13 +81,20 @@ pub fn to_json(r: &Report, m: &Manifest, info: &RunInfo) -> Json {
         pools = pools.with(
             p.pool.as_str(),
             Json::obj()
-                .with("health", p.health.clone().map(Json::Str).unwrap_or(Json::Null))
+                .with(
+                    "health",
+                    p.health.clone().map(Json::Str).unwrap_or(Json::Null),
+                )
                 .with("result", result)
                 .with("present", p.present),
         );
         present += p.present;
         for x in &p.missing {
-            missing.push(Json::obj().with("name", x.name.as_str()).with("reason", x.reason.as_str()));
+            missing.push(
+                Json::obj()
+                    .with("name", x.name.as_str())
+                    .with("reason", x.reason.as_str()),
+            );
         }
         for d in &p.drift {
             if d.root {
@@ -117,8 +132,15 @@ pub fn to_json(r: &Report, m: &Manifest, info: &RunInfo) -> Json {
         .created
         .iter()
         .map(|c| {
-            let props: Vec<Json> =
-                c.props.iter().map(|(k, v)| Json::obj().with("property", k.as_str()).with("value", v.as_str())).collect();
+            let props: Vec<Json> = c
+                .props
+                .iter()
+                .map(|(k, v)| {
+                    Json::obj()
+                        .with("property", k.as_str())
+                        .with("value", v.as_str())
+                })
+                .collect();
             Json::obj()
                 .with("name", c.name.as_str())
                 .with("properties", Json::Arr(props))
@@ -136,11 +158,21 @@ pub fn to_json(r: &Report, m: &Manifest, info: &RunInfo) -> Json {
                 .with("want", a.want.as_str())
                 .with("ok", a.error.is_none())
                 .with("verified", a.verified)
-                .with("error", a.error.clone().map(Json::Str).unwrap_or(Json::Null))
+                .with(
+                    "error",
+                    a.error.clone().map(Json::Str).unwrap_or(Json::Null),
+                )
         })
         .collect();
-    let refusals: Vec<Json> =
-        r.refusals.iter().map(|x| Json::obj().with("scope", x.scope.as_str()).with("reason", x.reason.as_str())).collect();
+    let refusals: Vec<Json> = r
+        .refusals
+        .iter()
+        .map(|x| {
+            Json::obj()
+                .with("scope", x.scope.as_str())
+                .with("reason", x.reason.as_str())
+        })
+        .collect();
 
     let counts = Json::obj()
         .with("closure", m.datasets.len())
@@ -163,7 +195,14 @@ pub fn to_json(r: &Report, m: &Manifest, info: &RunInfo) -> Json {
         .with("tool", "nixfs-zfs")
         .with("version", env!("CARGO_PKG_VERSION"))
         .with("host", info.host.as_str())
-        .with("mode", if info.mode == Mode::Apply { "apply" } else { "report" })
+        .with(
+            "mode",
+            if info.mode == Mode::Apply {
+                "apply"
+            } else {
+                "report"
+            },
+        )
         .with("createEnabled", info.create_enabled)
         .with("readOnly", info.read_only)
         .with("manifestId", m.id.as_str())
@@ -188,18 +227,43 @@ pub fn to_json(r: &Report, m: &Manifest, info: &RunInfo) -> Json {
 
 /// Prometheus textfile-collector format.
 pub fn to_prometheus(status: &Json) -> String {
-    let count = |k: &str| status.get("counts").and_then(|c| c.get(k)).and_then(Json::as_i64).unwrap_or(0);
-    let result = status.get("result").and_then(Json::as_str).unwrap_or("error");
+    let count = |k: &str| {
+        status
+            .get("counts")
+            .and_then(|c| c.get(k))
+            .and_then(Json::as_i64)
+            .unwrap_or(0)
+    };
+    let result = status
+        .get("result")
+        .and_then(Json::as_str)
+        .unwrap_or("error");
     let mut o = String::new();
     o.push_str("# HELP nixfs_zfs_last_run_timestamp_seconds Unix time the last convergence run finished.\n# TYPE nixfs_zfs_last_run_timestamp_seconds gauge\n");
-    o.push_str(&format!("nixfs_zfs_last_run_timestamp_seconds {}\n", status.get("finishedAtUnix").and_then(Json::as_i64).unwrap_or(0)));
+    o.push_str(&format!(
+        "nixfs_zfs_last_run_timestamp_seconds {}\n",
+        status
+            .get("finishedAtUnix")
+            .and_then(Json::as_i64)
+            .unwrap_or(0)
+    ));
     o.push_str("# HELP nixfs_zfs_result 1 for the result of the last run (ok, drift, refused, error).\n# TYPE nixfs_zfs_result gauge\n");
     for r in ["ok", "drift", "refused", "error"] {
-        o.push_str(&format!("nixfs_zfs_result{{result=\"{r}\"}} {}\n", i32::from(r == result)));
+        o.push_str(&format!(
+            "nixfs_zfs_result{{result=\"{r}\"}} {}\n",
+            i32::from(r == result)
+        ));
     }
     o.push_str("# HELP nixfs_zfs_drift Datasets properties that differ from the catalog, by class.\n# TYPE nixfs_zfs_drift gauge\n");
-    for (label, key) in [("mutable", "driftMutable"), ("manual", "driftManual"), ("immutable", "driftImmutable")] {
-        o.push_str(&format!("nixfs_zfs_drift{{class=\"{label}\"}} {}\n", count(key)));
+    for (label, key) in [
+        ("mutable", "driftMutable"),
+        ("manual", "driftManual"),
+        ("immutable", "driftImmutable"),
+    ] {
+        o.push_str(&format!(
+            "nixfs_zfs_drift{{class=\"{label}\"}} {}\n",
+            count(key)
+        ));
     }
     o.push_str("# HELP nixfs_zfs_datasets Datasets by state in the last run.\n# TYPE nixfs_zfs_datasets gauge\n");
     for (label, key) in [
@@ -209,7 +273,10 @@ pub fn to_prometheus(status: &Json) -> String {
         ("present_undemanded", "presentUndemanded"),
         ("unexpected", "unexpected"),
     ] {
-        o.push_str(&format!("nixfs_zfs_datasets{{state=\"{label}\"}} {}\n", count(key)));
+        o.push_str(&format!(
+            "nixfs_zfs_datasets{{state=\"{label}\"}} {}\n",
+            count(key)
+        ));
     }
     o.push_str("# HELP nixfs_zfs_refusals Pools or datasets the run refused to touch.\n# TYPE nixfs_zfs_refusals gauge\n");
     o.push_str(&format!("nixfs_zfs_refusals {}\n", count("refusals")));
@@ -222,11 +289,19 @@ pub fn to_prometheus(status: &Json) -> String {
 pub fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
     let dir = path.parent().ok_or("status path has no directory")?;
     fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let tmp = dir.join(format!(".{}.tmp", path.file_name().and_then(|s| s.to_str()).unwrap_or("status")));
+    let tmp = dir.join(format!(
+        ".{}.tmp",
+        path.file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("status")
+    ));
     {
-        let mut f = fs::File::create(&tmp).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-        f.write_all(contents.as_bytes()).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-        f.sync_all().map_err(|e| format!("cannot sync {}: {e}", tmp.display()))?;
+        let mut f =
+            fs::File::create(&tmp).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+        f.write_all(contents.as_bytes())
+            .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+        f.sync_all()
+            .map_err(|e| format!("cannot sync {}: {e}", tmp.display()))?;
     }
     fs::rename(&tmp, path).map_err(|e| format!("cannot rename onto {}: {e}", path.display()))
 }

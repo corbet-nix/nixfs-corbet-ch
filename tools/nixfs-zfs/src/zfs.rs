@@ -85,13 +85,20 @@ impl RealZfs {
         });
         let deadline = Instant::now() + self.timeout;
         let status = loop {
-            match child.try_wait().map_err(|e| format!("waiting for {bin}: {e}"))? {
+            match child
+                .try_wait()
+                .map_err(|e| format!("waiting for {bin}: {e}"))?
+            {
                 Some(s) => break s,
                 None => {
                     if Instant::now() >= deadline {
                         let _ = child.kill();
                         let _ = child.wait();
-                        return Err(format!("{bin} {} timed out after {:?}", args.join(" "), self.timeout));
+                        return Err(format!(
+                            "{bin} {} timed out after {:?}",
+                            args.join(" "),
+                            self.timeout
+                        ));
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
@@ -138,24 +145,40 @@ pub fn parse_get_output(text: &str) -> Result<Props, String> {
         if f.len() != 4 {
             return Err(format!("unparsable zfs get line: {line:?}"));
         }
-        props
-            .entry(f[0].to_string())
-            .or_default()
-            .insert(f[1].to_string(), PropRow { value: f[2].to_string(), source: f[3].to_string() });
+        props.entry(f[0].to_string()).or_default().insert(
+            f[1].to_string(),
+            PropRow {
+                value: f[2].to_string(),
+                source: f[3].to_string(),
+            },
+        );
     }
     Ok(props)
 }
 
 impl Zfs for RealZfs {
     fn pool_health(&self, pool: &str) -> Result<Option<String>, String> {
-        let o = self.run(&self.zpool, &[s("list"), s("-H"), s("-o"), s("name,health"), pool.to_string()])?;
+        let o = self.run(
+            &self.zpool,
+            &[
+                s("list"),
+                s("-H"),
+                s("-o"),
+                s("name,health"),
+                pool.to_string(),
+            ],
+        )?;
         if !o.ok {
             if o.stderr.contains("no such pool") {
                 return Ok(None);
             }
             return Err(format!("zpool list {pool}: {}", o.stderr));
         }
-        let line = o.stdout.lines().next().ok_or("zpool list returned nothing")?;
+        let line = o
+            .stdout
+            .lines()
+            .next()
+            .ok_or("zpool list returned nothing")?;
         let f: Vec<&str> = line.split('\t').collect();
         if f.len() != 2 || f[0] != pool {
             return Err(format!("unparsable zpool list line: {line:?}"));
@@ -187,7 +210,17 @@ impl Zfs for RealZfs {
     }
 
     fn supported(&self, pool: &str, prop: &str) -> Result<bool, String> {
-        let o = self.run(&self.zfs, &[s("get"), s("-H"), s("-o"), s("value"), prop.to_string(), pool.to_string()])?;
+        let o = self.run(
+            &self.zfs,
+            &[
+                s("get"),
+                s("-H"),
+                s("-o"),
+                s("value"),
+                prop.to_string(),
+                pool.to_string(),
+            ],
+        )?;
         if o.ok {
             return Ok(true);
         }
@@ -240,12 +273,14 @@ impl Zfs for RealZfs {
 
     fn set(&self, name: &str, prop: &str, value: &str) -> Result<(), String> {
         self.guard()?;
-        self.zfs_ok(&[s("set"), format!("{prop}={value}"), name.to_string()]).map(|_| ())
+        self.zfs_ok(&[s("set"), format!("{prop}={value}"), name.to_string()])
+            .map(|_| ())
     }
 
     fn inherit(&self, name: &str, prop: &str) -> Result<(), String> {
         self.guard()?;
-        self.zfs_ok(&[s("inherit"), prop.to_string(), name.to_string()]).map(|_| ())
+        self.zfs_ok(&[s("inherit"), prop.to_string(), name.to_string()])
+            .map(|_| ())
     }
 
     fn mount(&self, name: &str) -> Result<(), String> {
@@ -280,7 +315,10 @@ impl Zfs for DumpZfs {
         let mut m = BTreeMap::new();
         for (name, rows) in &self.props {
             if name == pool || name.starts_with(&format!("{pool}/")) {
-                let t = rows.get("type").map(|r| r.value.as_str()).unwrap_or("filesystem");
+                let t = rows
+                    .get("type")
+                    .map(|r| r.value.as_str())
+                    .unwrap_or("filesystem");
                 m.insert(name.clone(), t.to_string());
             }
         }
@@ -294,7 +332,10 @@ impl Zfs for DumpZfs {
     fn get(&self, names: &[String], props: &[String]) -> Result<Props, String> {
         let mut out: Props = BTreeMap::new();
         for n in names {
-            let rows = self.props.get(n).ok_or_else(|| format!("dataset does not exist: {n}"))?;
+            let rows = self
+                .props
+                .get(n)
+                .ok_or_else(|| format!("dataset does not exist: {n}"))?;
             let entry = out.entry(n.clone()).or_default();
             for p in props {
                 if let Some(r) = rows.get(p) {
@@ -325,7 +366,10 @@ mod tests {
 
     #[test]
     fn parses_get_output() {
-        let p = parse_get_output("tank\trecordsize\t131072\tdefault\ntank/a\tcompression\tzstd\tlocal\n").unwrap();
+        let p = parse_get_output(
+            "tank\trecordsize\t131072\tdefault\ntank/a\tcompression\tzstd\tlocal\n",
+        )
+        .unwrap();
         assert_eq!(p["tank"]["recordsize"].value, "131072");
         assert_eq!(p["tank/a"]["compression"].source, "local");
         assert!(parse_get_output("only\ttwo\n").is_err());
@@ -333,7 +377,10 @@ mod tests {
 
     #[test]
     fn dump_ignores_snapshots_and_refuses_changes() {
-        let d = DumpZfs::from_text("tank\ttype\tfilesystem\t-\ntank@s\ttype\tsnapshot\t-\ntank/v\ttype\tvolume\t-\n").unwrap();
+        let d = DumpZfs::from_text(
+            "tank\ttype\tfilesystem\t-\ntank@s\ttype\tsnapshot\t-\ntank/v\ttype\tvolume\t-\n",
+        )
+        .unwrap();
         let l = d.list("tank").unwrap();
         assert_eq!(l.len(), 2);
         assert_eq!(l["tank/v"], "volume");
