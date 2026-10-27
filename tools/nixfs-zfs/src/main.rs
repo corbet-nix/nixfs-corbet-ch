@@ -26,7 +26,7 @@ use std::time::Duration;
 const USAGE: &str = "\
 usage:
   nixfs-zfs converge --manifest FILE [--apply | --report] [--no-create] [--mount-created]
-                     [--status FILE] [--prometheus FILE] [--fail-on-drift] [--lock FILE] [--quiet]
+                     [--status FILE] [--prometheus FILE] [--stamp FILE] [--fail-on-drift] [--lock FILE] [--quiet]
                      [--zfs PATH] [--zpool PATH] [--read-only | --from-dump FILE]
   nixfs-zfs catalog  --pool NAME --dump FILE [--zpool-dump FILE] [--runtime-subtree DATASET]...
                      [--keep-user-prefix PREFIX]... [--notes FILE] [--out FILE]
@@ -118,6 +118,7 @@ fn converge(mut a: Args) -> Result<u8, String> {
     let quiet = a.flag("--quiet");
     let status_path = a.value("--status")?;
     let prom_path = a.value("--prometheus")?;
+    let stamp_path = a.value("--stamp")?;
     let lock_path = a.value("--lock")?;
     let zfs_bin = a.value("--zfs")?.unwrap_or_else(|| "zfs".into());
     let zpool_bin = a.value("--zpool")?.unwrap_or_else(|| "zpool".into());
@@ -195,6 +196,13 @@ fn converge(mut a: Args) -> Result<u8, String> {
     }
     if let Some(p) = &prom_path {
         if let Err(e) = status::write_atomic(&PathBuf::from(p), &status::to_prometheus(&doc)) {
+            write_errors.push(e);
+        }
+    }
+    // The stamp is a bare epoch, refreshed ONLY by a fully converged run (result "ok": nothing missing, no drift, no refusal, no error);
+    // a watcher that sees it stale knows the plane has not been clean for that long (nixbackup.monitor `stampfile` reads this format).
+    if let (Some(p), Some(text)) = (&stamp_path, status::stamp_contents(report.result(), finished)) {
+        if let Err(e) = status::write_atomic(&PathBuf::from(p), &text) {
             write_errors.push(e);
         }
     }

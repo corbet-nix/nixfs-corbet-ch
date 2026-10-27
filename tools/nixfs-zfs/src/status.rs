@@ -286,6 +286,11 @@ pub fn to_prometheus(status: &Json) -> String {
 }
 
 /// Write `contents` to `path` via a temporary file in the same directory and a rename.
+/// What the stamp file holds after a run: the finish time as a bare epoch, but only when the whole run is clean.
+pub fn stamp_contents(result: &str, finished: u64) -> Option<String> {
+    (result == "ok").then(|| format!("{finished}\n"))
+}
+
 pub fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
     let dir = path.parent().ok_or("status path has no directory")?;
     fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
@@ -309,6 +314,14 @@ pub fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stamp_only_for_a_clean_run() {
+        assert_eq!(stamp_contents("ok", 1_791_626_096).as_deref(), Some("1791626096\n"));
+        for r in ["drift", "refused", "error"] {
+            assert_eq!(stamp_contents(r, 1), None, "{r}");
+        }
+    }
 
     #[test]
     fn dates() {

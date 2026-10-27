@@ -163,6 +163,16 @@ in
       description = "Where the machine-readable result of the last run is written (atomically).";
     };
 
+    stampFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/var/lib/nixfs-zfs/stamp";
+      description = ''
+        A bare-epoch stamp, written only by a fully converged run (nothing missing, no drift, no refusal, no error), so a watcher can
+        page when it goes stale. A run that is not clean leaves the old stamp alone.
+      '';
+    };
+
     prometheusFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -297,6 +307,10 @@ in
             "${zfsPackage}/bin/zfs"
             "--zpool"
             "${zfsPackage}/bin/zpool"
+          ]
+          ++ lib.optionals (cfg.stampFile != null) [
+            "--stamp"
+            cfg.stampFile
           ]
           ++ lib.optionals (cfg.prometheusFile != null) [
             "--prometheus"
