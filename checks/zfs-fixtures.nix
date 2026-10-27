@@ -87,6 +87,15 @@
         compression = "lz4";
       };
     };
+    "tank/vols/thin" = {
+      type = "volume";
+      sparse = true;
+      properties = {
+        volsize = "8M";
+        volblocksize = "16K";
+        compression = "lz4";
+      };
+    };
 
     # The pool reserve: the only dataset that may hold a reservation.
     "tank/reserve" = {

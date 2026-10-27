@@ -44,6 +44,7 @@ generic fixtures for its tests.
 |---|---|---|
 | `properties` | ZFS properties (strings, ZFS spelling) that differ from the parent's effective value | `{ }` |
 | `type` | `filesystem` or `volume` | `filesystem` |
+| `sparse` | thin-provisioned volume (`zfs create -s -V`): no refreservation is taken. Only on a volume; default false | `false` |
 | `create` | `auto`, or `manual` (never created by the service, only reported; for datasets that need a human, such as an encrypted one) | `auto` |
 | `children` | `managed`, or `runtime` (descendants are made by software and are not reported as unexpected) | `managed` |
 | `airbag` | the only kind of dataset allowed a `(ref)reservation` (the pool reserve) | `false` |
@@ -53,6 +54,14 @@ Inheritance follows ZFS: a child starts from the parent's effective properties. 
 inherited and so are not carried down: `canmount`, `quota`, `refquota`, `reservation`,
 `refreservation`, `volsize`, `volblocksize` and the `*_limit` family. `mountpoint` is derived like
 ZFS does (parent path plus the child's last segment).
+
+A sparse volume is for cases where overcommit is wanted (many volumes sharing one pool's
+free space): nothing is reserved at creation, so writes can fail later when the pool fills.
+The default (`sparse = false`) reserves the full `volsize` up front. `sparse` and `volblocksize`
+are fixed at creation and can only be changed by recreating the volume; `volsize` may only grow
+(a shrink is reported as `manual` and never applied). A declared sparse volume that also sets a
+`reservation`/`refreservation` other than `none` fails the run, and a live sparse volume whose
+`refreservation` is non-zero is reported as drift.
 
 ## Evaluation-time checks (a failed check fails the build)
 
@@ -74,7 +83,7 @@ plus an optional timer. Create-only, refuses on doubt.
 
 | Situation | Behaviour |
 |---|---|
-| dataset missing, `create=auto` | `zfs create -u` with the dataset's own catalog properties **and the creation-time properties and `acltype` set explicitly** (effective values), parent first; reads the creation-time properties back and reports `created-wrong` if they differ |
+| dataset missing, `create=auto` | `zfs create -u` with the dataset's own catalog properties **and the creation-time properties and `acltype` set explicitly** (effective values), parent first; volumes use `zfs create -V <volsize>` and add `-s` when `sparse` is set; reads the creation-time properties back and reports `created-wrong` if they differ |
 | dataset missing, `create=manual` | reported, never created |
 | missing parent that is not demanded | created from the catalog first (the closure contains it) |
 | property differs, mutable and on the allow-list | **report-only mode (default): reported, not changed.** `apply` mode: `zfs set` (or `zfs inherit` when the catalog inherits and the live value is local), then re-read and verify |

@@ -32,6 +32,7 @@ pub enum Mode {
 pub struct Dataset {
     pub name: String,
     pub kind: Kind,
+    pub sparse: bool,
     pub auto_create: bool,
     pub airbag: bool,
     /// True when a machine asked for it; false when it is only an ancestor of something asked for.
@@ -211,6 +212,15 @@ impl Manifest {
                 .get("airbag")
                 .and_then(Json::as_bool)
                 .ok_or_else(|| format!("dataset '{name}': airbag is not a bool"))?;
+            let sparse = match d.get("sparse") {
+                None => false,
+                Some(v) => v
+                    .as_bool()
+                    .ok_or_else(|| format!("dataset '{name}': sparse is not a bool"))?,
+            };
+            if sparse && kind != Kind::Volume {
+                return Err(format!("dataset '{name}': sparse is only for volumes"));
+            }
             let demanded = d
                 .get("demanded")
                 .and_then(Json::as_bool)
@@ -239,6 +249,18 @@ impl Manifest {
                 return Err(format!("dataset '{name}': a volume needs volsize"));
             }
             // House rule, enforced again here: no quotas; reservations only on the airbag.
+            // A sparse volume takes no reservation: thick provisioning would defeat it.
+            if sparse && kind == Kind::Volume {
+                for k in ["reservation", "refreservation"] {
+                    if let Some(v) = effective.get(k) {
+                        if crate::canon::canon(k, v, policy) != "none" {
+                            return Err(format!(
+                                "dataset '{name}': sparse volume sets {k}={v}; a sparse volume takes no reservation"
+                            ));
+                        }
+                    }
+                }
+            }
             for (k, v) in &effective {
                 let c = crate::canon::canon(k, v, policy);
                 if policy.never_set.contains(k) && c != "none" && c != "0" {
@@ -255,6 +277,7 @@ impl Manifest {
             datasets.push(Dataset {
                 name,
                 kind,
+                sparse,
                 auto_create,
                 airbag,
                 demanded,
@@ -372,5 +395,59 @@ pub mod tests {
             assert!(!valid_dataset_name(bad), "{bad}");
         }
         assert!(valid_dataset_name("tank/a-b_c.d"));
+    }
+
+    fn volume_json(sparse: Option<&str>, refreservation: Option<&str>) -> String {
+        let sparse_field = match sparse {
+            None => String::new(),
+            Some(v) => format!(r#","sparse":{v}"#),
+        };
+        let refres = match refreservation {
+            None => String::new(),
+            Some(v) => format!(r#","refreservation":"{v}""#),
+        };
+        format!(
+            r#"{{
+          "schema": 1, "id": "v", "mode": "report", "create": true, "failOnDrift": false,
+          "pools": ["tank"],
+          "catalog": ["tank","tank/v"],
+          "runtime": [],
+          "datasets": [
+            {{"name":"tank","type":"filesystem","create":"auto","children":"managed","airbag":false,"demanded":false,
+             "own":{{"casesensitivity":"mixed","normalization":"formC","utf8only":"on","acltype":"nfsv4"}},
+             "effective":{{"casesensitivity":"mixed","normalization":"formC","utf8only":"on","acltype":"nfsv4","mountpoint":"/tank"}}}},
+            {{"name":"tank/v","type":"volume","create":"auto","children":"managed","airbag":false,"demanded":true{sparse_field},
+             "own":{{"volsize":"8M","volblocksize":"16K"}},
+             "effective":{{"volsize":"8M","volblocksize":"16K","compression":"lz4"{refres}}}}}
+          ]}}"#
+        )
+    }
+
+    #[test]
+    fn sparse_defaults_to_false_and_parses_when_true() {
+        let p = Policy::load().unwrap();
+        let m = Manifest::parse(&volume_json(None, None), &p).unwrap();
+        assert!(!m.datasets[1].sparse);
+        let m = Manifest::parse(&volume_json(Some("true"), None), &p).unwrap();
+        assert!(m.datasets[1].sparse);
+    }
+
+    #[test]
+    fn sparse_volume_with_a_reservation_fails() {
+        let p = Policy::load().unwrap();
+        let r = Manifest::parse(&volume_json(Some("true"), Some("8M")), &p);
+        assert!(r.unwrap_err().contains("sparse"));
+    }
+
+    #[test]
+    fn sparse_on_a_filesystem_fails() {
+        let p = Policy::load().unwrap();
+        let mut text = sample_json();
+        text = text.replacen(
+            "\"airbag\":false,\"demanded\":false,",
+            "\"airbag\":false,\"sparse\":true,\"demanded\":false,",
+            1,
+        );
+        assert!(Manifest::parse(&text, &p).unwrap_err().contains("sparse"));
     }
 }

@@ -443,6 +443,14 @@ pub mod fake {
             }
             if let Some(v) = &spec.volsize {
                 local.insert("volsize".into(), v.clone());
+                // Real ZFS reserves the whole volume unless `-s` is passed.
+                if spec.kind == Kind::Volume && !local.contains_key("refreservation") {
+                    if spec.sparse {
+                        local.insert("refreservation".into(), "none".into());
+                    } else {
+                        local.insert("refreservation".into(), v.clone());
+                    }
+                }
             }
             // Creation-time properties not given explicitly are taken from the parent, as in ZFS.
             for k in ["casesensitivity", "normalization", "utf8only"] {
@@ -670,5 +678,36 @@ mod tests {
         assert!(z.calls.borrow().creates.is_empty());
         assert_eq!(r.missing_count(), 2);
         assert_eq!(r.result(), "drift");
+    }
+
+    #[test]
+    fn sparse_volumes_take_no_reservation_thick_ones_do() {
+        use crate::model::Kind;
+        use crate::zfs::CreateSpec;
+        let thin = CreateSpec {
+            name: "tank/thin".into(),
+            kind: Kind::Volume,
+            sparse: true,
+            volsize: Some("8M".into()),
+            props: vec![("volblocksize".into(), "16K".into())],
+        };
+        let thick = CreateSpec {
+            name: "tank/thick".into(),
+            kind: Kind::Volume,
+            sparse: false,
+            volsize: Some("8M".into()),
+            props: vec![("volblocksize".into(), "16K".into())],
+        };
+        let z = FakeZfs::new("tank", ROOT);
+        z.create(&thin).unwrap();
+        z.create(&thick).unwrap();
+        let got = |n: &str| {
+            z.get(&[n.to_string()], &["refreservation".to_string()])
+                .unwrap()[n]["refreservation"]
+                .value
+                .clone()
+        };
+        assert_eq!(got("tank/thin"), "none");
+        assert_eq!(got("tank/thick"), "8M");
     }
 }

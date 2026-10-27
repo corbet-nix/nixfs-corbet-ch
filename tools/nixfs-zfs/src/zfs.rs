@@ -22,6 +22,8 @@ pub type Props = BTreeMap<String, BTreeMap<String, PropRow>>;
 pub struct CreateSpec {
     pub name: String,
     pub kind: Kind,
+    /// Only for volumes: thin-provisioned (`zfs create -s`). Immutable at creation.
+    pub sparse: bool,
     /// Only for volumes: the size in the catalog's spelling.
     pub volsize: Option<String>,
     /// `-o` properties, sorted.
@@ -255,6 +257,9 @@ impl Zfs for RealZfs {
     fn create(&self, spec: &CreateSpec) -> Result<(), String> {
         self.guard()?;
         let mut args = vec![s("create")];
+        if spec.sparse && spec.kind == Kind::Volume {
+            args.push(s("-s"));
+        }
         match spec.kind {
             Kind::Filesystem => args.push(s("-u")),
             Kind::Volume => {

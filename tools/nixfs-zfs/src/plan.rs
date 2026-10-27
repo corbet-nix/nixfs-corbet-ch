@@ -113,7 +113,7 @@ pub fn gather(m: &Manifest, zfs: &dyn Zfs) -> Result<Snapshot, String> {
     }
 
     // Read the wanted properties of every wanted dataset that exists.
-    let props_wanted: Vec<String> = m
+    let mut props_wanted: Vec<String> = m
         .datasets
         .iter()
         .flat_map(|d| d.effective.keys().cloned())
@@ -121,6 +121,15 @@ pub fn gather(m: &Manifest, zfs: &dyn Zfs) -> Result<Snapshot, String> {
         .into_iter()
         .filter(|p| !unsupported.contains(p))
         .collect();
+    // A sparse volume wants no reservation, but a thick live one shows it as refreservation;
+    // read it so the plan can report that drift even though the catalog states nothing.
+    if m.datasets.iter().any(|d| d.sparse && d.is_volume())
+        && !unsupported.contains("refreservation")
+    {
+        if !props_wanted.iter().any(|p| p == "refreservation") {
+            props_wanted.push("refreservation".to_string());
+        }
+    }
     let mut names: Vec<String> = Vec::new();
     for d in &m.datasets {
         if live.get(d.pool()).is_some_and(|l| l.contains_key(&d.name)) {
@@ -299,6 +308,25 @@ fn compare(d: &Dataset, snap: &Snapshot, policy: &Policy, pp: &mut PoolPlan) {
             action,
         });
     }
+    // A declared sparse volume states no reservation; a live one holding one drifts.
+    if d.sparse && d.is_volume() && !d.effective.contains_key("refreservation") {
+        if let Some(r) = rows.and_then(|r| r.get("refreservation")) {
+            if canon("refreservation", "none", policy) != canon("refreservation", &r.value, policy)
+            {
+                let class = drift_class(policy, d, "refreservation", "none", &r.value);
+                pp.drift.push(Drift {
+                    dataset: d.name.clone(),
+                    property: "refreservation".to_string(),
+                    want: "none".to_string(),
+                    have: r.value.clone(),
+                    source: r.source.clone(),
+                    class,
+                    root: true,
+                    action: Action::None,
+                });
+            }
+        }
+    }
 }
 
 /// What `zfs create` needs: the catalog's own properties for this entry plus the creation-time
@@ -320,6 +348,7 @@ pub fn create_spec(d: &Dataset, policy: &Policy) -> CreateSpec {
     CreateSpec {
         name: d.name.clone(),
         kind: d.kind,
+        sparse: d.sparse && d.is_volume(),
         volsize,
         props: props.into_iter().collect(),
     }
@@ -577,6 +606,7 @@ mod tests {
         let d = Dataset {
             name: "tank/v".into(),
             kind: crate::model::Kind::Volume,
+            sparse: false,
             auto_create: true,
             airbag: false,
             demanded: true,
@@ -590,6 +620,115 @@ mod tests {
         assert_eq!(
             drift_class(&p, &d, "volsize", "1G", "2G"),
             DriftClass::Manual
+        );
+    }
+
+    fn sparse_volume(name: &str) -> Dataset {
+        Dataset {
+            name: name.into(),
+            kind: crate::model::Kind::Volume,
+            sparse: true,
+            auto_create: true,
+            airbag: false,
+            demanded: true,
+            own: [("volsize".to_string(), "8M".to_string())].into(),
+            effective: [
+                ("volsize".to_string(), "8M".to_string()),
+                ("volblocksize".to_string(), "16K".to_string()),
+            ]
+            .into(),
+        }
+    }
+
+    #[test]
+    fn sparse_volume_create_spec_carries_the_flag() {
+        let p = Policy::load().unwrap();
+        let spec = create_spec(&sparse_volume("tank/v"), &p);
+        assert!(spec.sparse);
+        assert_eq!(spec.volsize.as_deref(), Some("8M"));
+        let mut plain = sparse_volume("tank/v");
+        plain.sparse = false;
+        assert!(!create_spec(&plain, &p).sparse);
+    }
+
+    #[test]
+    fn live_thick_reservation_on_a_sparse_volume_is_drift() {
+        let p = Policy::load().unwrap();
+        let mut m = Manifest::parse(&sample_json(), &p).unwrap();
+        m.datasets.push(sparse_volume("tank/v"));
+        m.pools = vec!["tank".to_string()];
+        let live_types: BTreeMap<String, String> = [
+            ("tank".to_string(), "filesystem".to_string()),
+            ("tank/a".to_string(), "filesystem".to_string()),
+            ("tank/a/b".to_string(), "filesystem".to_string()),
+            ("tank/v".to_string(), "volume".to_string()),
+        ]
+        .into();
+        let mut props = Props::new();
+        props.insert("tank".into(), live_props("tank", "1048576", "local"));
+        props.insert(
+            "tank/a".into(),
+            live_props("tank/a", "1048576", "inherited from tank"),
+        );
+        props.insert("tank/a/b".into(), live_props("tank/a/b", "131072", "local"));
+        let mut v = BTreeMap::new();
+        v.insert("volsize".into(), row("8388608", "local"));
+        v.insert("volblocksize".into(), row("16384", "-"));
+        v.insert("refreservation".into(), row("8388608", "local"));
+        props.insert("tank/v".into(), v);
+        let s = Snapshot {
+            health: [("tank".to_string(), Some("ONLINE".to_string()))].into(),
+            live: [("tank".to_string(), live_types)].into(),
+            props,
+            unsupported: BTreeSet::new(),
+        };
+        let pl = plan(&m, &s, &p, &Options { create: true });
+        let d = pl.pools[0]
+            .drift
+            .iter()
+            .find(|d| d.dataset == "tank/v" && d.property == "refreservation")
+            .expect("expected refreservation drift");
+        assert_eq!(d.want, "none");
+        assert_eq!(d.action, Action::None);
+    }
+
+    #[test]
+    fn live_sparse_volume_without_reservation_does_not_drift() {
+        let p = Policy::load().unwrap();
+        let mut m = Manifest::parse(&sample_json(), &p).unwrap();
+        m.datasets.push(sparse_volume("tank/v"));
+        let live_types: BTreeMap<String, String> = [
+            ("tank".to_string(), "filesystem".to_string()),
+            ("tank/a".to_string(), "filesystem".to_string()),
+            ("tank/a/b".to_string(), "filesystem".to_string()),
+            ("tank/v".to_string(), "volume".to_string()),
+        ]
+        .into();
+        let mut props = Props::new();
+        props.insert("tank".into(), live_props("tank", "1048576", "local"));
+        props.insert(
+            "tank/a".into(),
+            live_props("tank/a", "1048576", "inherited from tank"),
+        );
+        props.insert("tank/a/b".into(), live_props("tank/a/b", "131072", "local"));
+        let mut v = BTreeMap::new();
+        v.insert("volsize".into(), row("8388608", "local"));
+        v.insert("volblocksize".into(), row("16384", "-"));
+        v.insert("refreservation".into(), row("none", "local"));
+        props.insert("tank/v".into(), v);
+        let s = Snapshot {
+            health: [("tank".to_string(), Some("ONLINE".to_string()))].into(),
+            live: [("tank".to_string(), live_types)].into(),
+            props,
+            unsupported: BTreeSet::new(),
+        };
+        let pl = plan(&m, &s, &p, &Options { create: true });
+        assert!(
+            pl.pools[0]
+                .drift
+                .iter()
+                .all(|d| !(d.dataset == "tank/v" && d.property == "refreservation")),
+            "no refreservation drift expected"
         );
     }
 }

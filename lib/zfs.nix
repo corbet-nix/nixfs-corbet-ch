@@ -23,6 +23,7 @@ let
   entryKeys = [
     "properties"
     "type"
+    "sparse"
     "create"
     "children"
     "airbag"
@@ -65,6 +66,7 @@ let
   normaliseEntry = entry: {
     properties = entry.properties or { };
     type = entry.type or "filesystem";
+    sparse = entry.sparse or false;
     create = entry.create or "auto";
     children = entry.children or "managed";
     airbag = entry.airbag or false;
@@ -181,6 +183,9 @@ let
           builtins.isAttrs e && !builtins.isBool ne.airbag
         ) "catalog: '${n}' airbag must be a boolean"
         ++ lib.optional (
+          builtins.isAttrs e && !builtins.isBool ne.sparse
+        ) "catalog: '${n}' sparse must be a boolean"
+        ++ lib.optional (
           builtins.isAttrs e && !builtins.isAttrs ne.properties
         ) "catalog: '${n}' properties must be an attribute set"
       ) names;
@@ -233,6 +238,7 @@ let
         ++ lib.optional (
           ne.type == "filesystem" && (ne.properties ? volsize || ne.properties ? volblocksize)
         ) "catalog: filesystem '${n}' sets volsize or volblocksize"
+        ++ lib.optional (ne.type == "filesystem" && ne.sparse) "catalog: filesystem '${n}' sets sparse"
       ) names;
     in
     nameErrors ++ parentErrors ++ entryErrors ++ propErrors ++ airbagErrors ++ volumeErrors;
@@ -333,6 +339,7 @@ let
         datasets = map (n: {
           name = n;
           type = norm.${n}.type;
+          sparse = norm.${n}.sparse;
           create = norm.${n}.create;
           children = norm.${n}.children;
           airbag = norm.${n}.airbag;

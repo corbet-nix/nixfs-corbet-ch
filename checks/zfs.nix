@@ -339,6 +339,30 @@ in
       }
     )
   ) "volume rules")
+  (check "zfs: sparse defaults to false, is carried into the manifest, and is refused on a filesystem"
+    (
+      (z.normalise {
+        "p/v" = {
+          type = "volume";
+        };
+      })."p/v".sparse == false
+      &&
+        (lib.findFirst (d: d.name == "tank/vols/thin") null (
+          (z.manifest {
+            inherit catalog;
+            demand = [ "tank/vols/thin" ];
+          }).datasets
+        )).sparse == true
+      && has "sparse" (
+        z.catalogErrors {
+          "p" = {
+            sparse = true;
+          };
+        }
+      )
+    )
+    "sparse rules"
+  )
   (check "zfs: create=manual and volumes cannot be made at install time" (
     has "create=manual" (
       z.check {
