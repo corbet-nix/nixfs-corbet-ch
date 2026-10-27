@@ -93,7 +93,8 @@ plus an optional timer. Create-only, refuses on doubt.
 | dataset exists, not in the catalog (outside a `runtime` subtree) | reported as `unexpected`, untouched |
 | pool missing or not `ONLINE`/`DEGRADED`; a name exists with another type; unparsable output; another run holds the lock | **refuse** that pool (or the run); nothing is created there |
 | `destroy`, `rename`, `unmount`, `rollback`, `promote`, `send`/`receive` | never in the code |
-| mounting | `zfs create -u` never mounts; after creation the service mounts exactly the datasets it created, and only if `canmount=on` and the mountpoint is a path other than `/` |
+| mounting | `zfs create -u` never mounts. After creation the service mounts exactly the datasets it created, only if `canmount=on` and the mountpoint is a path other than `/`, and only when `mountCreated` is on OR the host's mount pass has evidently run (the parent is mounted): a run after boot (timer, deploy) never leaves a new dataset unmounted. A mountpoint directory that already holds files is a **refusal** (a mount would hide them); the dataset stays unmounted. |
+| declared mounted, not mounted | a filesystem with `canmount=on` and a path as mountpoint that is not mounted is reported as drift (property `mounted`, class `manual`, never repaired by the tool), unless the host's mount pass has not run yet (the pool root is declared mounted and is not): in early boot nothing is expected to be mounted. The result is then `drift`, so a `--stamp` is not refreshed |
 
 Drift is compared on effective values (after inheritance), not on where a property is stored, so
 a redundant local value that equals the inherited one is not drift. Values are canonicalised before

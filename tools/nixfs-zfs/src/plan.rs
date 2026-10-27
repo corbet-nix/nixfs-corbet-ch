@@ -121,6 +121,12 @@ pub fn gather(m: &Manifest, zfs: &dyn Zfs) -> Result<Snapshot, String> {
         .into_iter()
         .filter(|p| !unsupported.contains(p))
         .collect();
+    // The mount state is read for every wanted filesystem, so a declared-mounted dataset that is not mounted shows as drift.
+    for extra in ["mounted", "canmount", "mountpoint"] {
+        if !props_wanted.iter().any(|p| p == extra) {
+            props_wanted.push(extra.to_string());
+        }
+    }
     // A sparse volume wants no reservation, but a thick live one shows it as refreservation;
     // read it so the plan can report that drift even though the catalog states nothing.
     if m.datasets.iter().any(|d| d.sparse && d.is_volume())
@@ -268,7 +274,47 @@ pub fn plan(m: &Manifest, snap: &Snapshot, policy: &Policy, opts: &Options) -> P
     out
 }
 
+/// Has the host's mount pass run for this pool? Judged by the pool's root dataset: when it is declared mounted and is not, the
+/// service runs in early boot (before `zfs-mount`), and nothing below it can be expected to be mounted yet.
+fn mount_pass_done(snap: &Snapshot, pool: &str) -> bool {
+    let Some(r) = snap.props.get(pool) else {
+        return true;
+    };
+    let get = |k: &str| r.get(k).map(|x| x.value.as_str()).unwrap_or("-");
+    !(get("canmount") == "on" && get("mountpoint").starts_with('/') && get("mounted") == "no")
+}
+
+/// A filesystem that the catalog declares mounted (canmount on, a path as mountpoint) but that is not mounted. Created datasets that
+/// the service could not or would not mount end up here, and a dataset written to while unmounted silently fills its parent.
+fn unmounted_drift(d: &Dataset, snap: &Snapshot) -> Option<Drift> {
+    if d.is_volume() {
+        return None;
+    }
+    let eff = |k: &str| d.effective.get(k).map(String::as_str);
+    let mp = eff("mountpoint").unwrap_or("");
+    if eff("canmount").unwrap_or("on") != "on" || !mp.starts_with('/') || mp == "/" {
+        return None;
+    }
+    let mounted = snap.props.get(&d.name)?.get("mounted")?;
+    if mounted.value != "no" || !mount_pass_done(snap, d.pool()) {
+        return None;
+    }
+    Some(Drift {
+        dataset: d.name.clone(),
+        property: "mounted".to_string(),
+        want: "yes".to_string(),
+        have: "no".to_string(),
+        source: "-".to_string(),
+        class: DriftClass::Manual,
+        root: true,
+        action: Action::None,
+    })
+}
+
 fn compare(d: &Dataset, snap: &Snapshot, policy: &Policy, pp: &mut PoolPlan) {
+    if let Some(x) = unmounted_drift(d, snap) {
+        pp.drift.push(x);
+    }
     let rows = snap.props.get(&d.name);
     for (prop, want) in &d.effective {
         if snap.unsupported.contains(prop) {
