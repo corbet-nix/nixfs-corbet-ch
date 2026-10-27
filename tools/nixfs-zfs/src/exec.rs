@@ -105,7 +105,12 @@ fn parent_is_mounted(zfs: &dyn Zfs, name: &str) -> bool {
         Ok(got) => match got.get(parent) {
             Some(r) => {
                 let v = |k: &str| r.get(k).map(|x| x.value.as_str()).unwrap_or("-");
-                v("canmount") != "on" || v("mounted") == "yes"
+                // A missing or unreadable canmount is "unknown", which never opens the mount door.
+                match v("canmount") {
+                    "on" => v("mounted") == "yes",
+                    "off" | "noauto" => true,
+                    _ => false,
+                }
             }
             None => false,
         },
@@ -117,6 +122,34 @@ fn parent_is_mounted(zfs: &dyn Zfs, name: &str) -> bool {
 fn non_empty(path: &str) -> Option<usize> {
     let n = std::fs::read_dir(path).ok()?.count();
     (n > 0).then_some(n)
+}
+
+fn mountpoint_of(d: &Dataset) -> &str {
+    d.effective.get("mountpoint").map(String::as_str).unwrap_or("")
+}
+
+/// A declared filesystem whose mountpoint is a path ancestor of `d`'s and that is not mounted (a missing dataset counts as not mounted).
+fn unmounted_path_ancestor(m: &Manifest, zfs: &dyn Zfs, d: &Dataset) -> Option<String> {
+    let mine = mountpoint_of(d);
+    for x in &m.datasets {
+        if x.name == d.name || !should_mount(x) {
+            continue;
+        }
+        let theirs = mountpoint_of(x);
+        if !mine.starts_with(&format!("{theirs}/")) {
+            continue;
+        }
+        // Held back only on a definite "no" or when the ancestor cannot be read at all (it does not exist): an ancestor whose state
+        // this ZFS does not report is not guessed at.
+        let down = match zfs.get(&[x.name.clone()], &["mounted".to_string()]) {
+            Ok(g) => g.get(&x.name).and_then(|r| r.get("mounted")).is_some_and(|r| r.value == "no"),
+            Err(_) => true,
+        };
+        if down {
+            return Some(x.name.clone());
+        }
+    }
+    None
 }
 
 fn should_mount(d: &Dataset) -> bool {
@@ -201,36 +234,51 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
                     spec.name
                 )),
             }
-            let mut mounted = None;
-            // Mount what was just created when told to, or when the host's mount pass has evidently run already (the parent is mounted):
-            // a run after boot (the timer, a deploy) would otherwise leave the new dataset unmounted until the next reboot, and whatever
-            // writes to its path fills the parent dataset instead. In early boot the parent is not mounted yet and the pass does it.
-            if should_mount(d) && (opts.mount_created || parent_is_mounted(zfs, &spec.name)) {
-                let mp = d.effective.get("mountpoint").map(String::as_str).unwrap_or("");
-                match non_empty(mp) {
-                    Some(n) => {
-                        mounted = Some(false);
-                        mount_refusals.push(Refusal {
-                            scope: spec.name.clone(),
-                            reason: format!("created, but not mounted: {mp} holds {n} entries that a mount would hide"),
-                        });
-                    }
-                    None => match zfs.mount(&spec.name) {
-                        Ok(()) => mounted = Some(true),
-                        Err(e) => {
-                            mounted = Some(false);
-                            report
-                                .warnings
-                                .push(format!("created {} but could not mount it: {e}", spec.name));
-                        }
-                    },
-                }
-            }
             report.created.push(Created {
                 name: spec.name.clone(),
                 props: spec.props.clone(),
-                mounted,
+                mounted: None,
             });
+        }
+    }
+
+    // 1b. Mount what was just created, by MOUNTPOINT PATH (shortest first), after every creation: a dataset is mounted when told to
+    // (mountCreated) or when the host's mount pass has evidently run (its parent is mounted), a run after boot would otherwise leave it
+    // unmounted until the next reboot and whatever writes to its path fills the parent. Never over files (a refusal), and never before a
+    // dataset whose mountpoint is a path ancestor of its own: mounting Y first would create the path on the parent filesystem, where
+    // the later mount of X hides it. In early boot the parent is not mounted yet and the mount pass does all of it in its own order.
+    let mut todo: Vec<usize> = (0..report.created.len()).collect();
+    todo.sort_by_key(|&k| {
+        let d = by_name[report.created[k].name.as_str()];
+        (mountpoint_of(d).split('/').count(), d.name.clone())
+    });
+    for k in todo {
+        let name = report.created[k].name.clone();
+        let d = by_name[name.as_str()];
+        if !should_mount(d) || !(opts.mount_created || parent_is_mounted(zfs, &name)) {
+            continue;
+        }
+        let mp = mountpoint_of(d).to_string();
+        if let Some(x) = unmounted_path_ancestor(m, zfs, d) {
+            report.created[k].mounted = Some(false);
+            report.warnings.push(format!("created {name}; not mounted now: {x}, whose mountpoint is above {mp}, is not mounted (left for the mount pass)"));
+            continue;
+        }
+        match non_empty(&mp) {
+            Some(n) => {
+                report.created[k].mounted = Some(false);
+                mount_refusals.push(Refusal {
+                    scope: name.clone(),
+                    reason: format!("created, but not mounted: {mp} holds {n} entries that a mount would hide"),
+                });
+            }
+            None => match zfs.mount(&name) {
+                Ok(()) => report.created[k].mounted = Some(true),
+                Err(e) => {
+                    report.created[k].mounted = Some(false);
+                    report.warnings.push(format!("created {name} but could not mount it: {e}"));
+                }
+            },
         }
     }
 
@@ -818,6 +866,34 @@ mod tests {
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].dataset.as_str(), d[0].want.as_str(), d[0].have.as_str()), ("tank/a/b", "yes", "no"));
         assert_eq!(r.result(), "drift", "so a stamp is not refreshed");
+    }
+
+
+    #[test]
+    fn a_dataset_is_not_mounted_before_the_dataset_whose_mountpoint_is_above_it() {
+        // tank/c (mountpoint /tank/a/c, ZFS parent tank) is created while tank/a (mountpoint /tank/a) exists but is NOT mounted:
+        // mounting tank/c first would put /tank/a/c on the parent filesystem, where the later mount of tank/a hides it.
+        let text = sample_json().replace("tank/a/b", "tank/c").replace("\"mountpoint\":\"/tank/c\"", "\"mountpoint\":\"/tank/a/c\"");
+        let p = Policy::load().unwrap();
+        let m = Manifest::parse(&text, &p).unwrap();
+        let z = zfs_with_root("yes");
+        z.datasets.borrow_mut().insert(
+            "tank/a".into(),
+            ("filesystem".into(), [("mounted".to_string(), "no".to_string())].into()),
+        );
+        let r = run(&m, &z, &p, late(Mode::Report));
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        assert!(z.calls.borrow().creates.contains(&"tank/c".to_string()));
+        assert!(z.calls.borrow().mounts.is_empty(), "{:?}", z.calls.borrow().mounts);
+        assert!(r.warnings.iter().any(|w| w.contains("left for the mount pass")), "{:?}", r.warnings);
+    }
+
+    #[test]
+    fn creations_are_mounted_shortest_mountpoint_first() {
+        let (m, p) = setup();
+        let z = zfs_with_root("yes");
+        run(&m, &z, &p, late(Mode::Report));
+        assert_eq!(z.calls.borrow().mounts, ["tank/a", "tank/a/b"]);
     }
 
 }
