@@ -294,6 +294,81 @@ in
         };
       } == [ ]
   ) "airbag rules")
+  (check "zfs: a guarantee dataset may carry a refreservation floor, never a ceiling, never a plain reservation, and it must mount" (
+    z.catalogErrors {
+      "p" = {
+        guarantee = true;
+        properties = {
+          mountpoint = "/p";
+          refreservation = "5G";
+        };
+      };
+    } == [ ]
+    && has "no quotas" (
+      z.catalogErrors {
+        "p" = {
+          guarantee = true;
+          properties = {
+            mountpoint = "/p";
+            quota = "10G";
+          };
+        };
+      }
+    )
+    && has "no quotas" (
+      z.catalogErrors {
+        "p" = {
+          guarantee = true;
+          properties = {
+            mountpoint = "/p";
+            refquota = "10G";
+          };
+        };
+      }
+    )
+    && has "not a guarantee dataset" (
+      z.catalogErrors {
+        "p" = {
+          guarantee = true;
+          properties = {
+            mountpoint = "/p";
+            reservation = "5G";
+          };
+        };
+      }
+    )
+    && has "not a guarantee dataset" (
+      z.catalogErrors {
+        "p" = {
+          properties.refreservation = "5G";
+        };
+      }
+    )
+    && has "both airbag and guarantee" (
+      z.catalogErrors {
+        "p" = {
+          airbag = true;
+          guarantee = true;
+          properties.mountpoint = "none";
+        };
+      }
+    )
+    && has "must mount" (
+      z.catalogErrors {
+        "p" = {
+          guarantee = true;
+          properties.mountpoint = "none";
+        };
+      }
+    )
+    && has "guarantee must be a boolean" (
+      z.catalogErrors {
+        "p" = {
+          guarantee = "yes";
+        };
+      }
+    )
+  ) "guarantee rules")
   (check "zfs: a boolean where a string belongs, an unknown enum value and a mistyped key are refused"
     (
       has "non-empty string" (

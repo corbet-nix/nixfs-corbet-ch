@@ -35,6 +35,8 @@ pub struct Dataset {
     pub sparse: bool,
     pub auto_create: bool,
     pub airbag: bool,
+    /// A floor: this dataset may carry a refreservation (never a quota).
+    pub guarantee: bool,
     /// True when a machine asked for it; false when it is only an ancestor of something asked for.
     pub demanded: bool,
     /// The properties the catalog states on this very entry.
@@ -212,6 +214,15 @@ impl Manifest {
                 .get("airbag")
                 .and_then(Json::as_bool)
                 .ok_or_else(|| format!("dataset '{name}': airbag is not a bool"))?;
+            let guarantee = match d.get("guarantee") {
+                None => false,
+                Some(v) => v
+                    .as_bool()
+                    .ok_or_else(|| format!("dataset '{name}': guarantee is not a bool"))?,
+            };
+            if guarantee && airbag {
+                return Err(format!("dataset '{name}': airbag and guarantee exclude each other"));
+            }
             let sparse = match d.get("sparse") {
                 None => false,
                 Some(v) => v
@@ -268,9 +279,13 @@ impl Manifest {
                         "dataset '{name}': {k} is forbidden (no quotas, ever)"
                     ));
                 }
-                if policy.reservation_only_on_airbag.contains(k) && c != "none" && !airbag {
+                if policy.reservation_only_on_airbag.contains(k)
+                    && c != "none"
+                    && !airbag
+                    && !(guarantee && k == "refreservation")
+                {
                     return Err(format!(
-                        "dataset '{name}': {k}={v} is only allowed on an airbag dataset"
+                        "dataset '{name}': {k}={v} is only allowed on an airbag dataset, or as a refreservation (a floor) on a guarantee dataset"
                     ));
                 }
             }
@@ -280,6 +295,7 @@ impl Manifest {
                 sparse,
                 auto_create,
                 airbag,
+                guarantee,
                 demanded,
                 own,
                 effective,
@@ -387,6 +403,30 @@ pub mod tests {
             )
         });
         assert!(ok.is_ok());
+    }
+
+    fn guaranteed(extra: &str) -> Result<Manifest, String> {
+        let extra = extra.to_string();
+        mutated(move |t| {
+            t.replace("\"airbag\":false,\"demanded\":true", "\"airbag\":false,\"guarantee\":true,\"demanded\":true")
+                .replace("\"mountpoint\":\"/tank/a/b\"", &format!("\"mountpoint\":\"/tank/a/b\"{extra}"))
+        })
+    }
+
+    #[test]
+    fn a_guarantee_dataset_may_carry_a_refreservation_floor_and_nothing_else() {
+        // the floor
+        assert!(guaranteed(",\"refreservation\":\"5G\"").is_ok());
+        // never a ceiling, never the other kinds of reservation
+        assert!(guaranteed(",\"quota\":\"10G\"").unwrap_err().contains("quota"));
+        assert!(guaranteed(",\"refquota\":\"10G\"").unwrap_err().contains("refquota"));
+        assert!(guaranteed(",\"reservation\":\"5G\"").unwrap_err().contains("guarantee"));
+        // and a refreservation without the kind is still refused
+        let r = mutated(|t| t.replace("\"mountpoint\":\"/tank/a/b\"", "\"mountpoint\":\"/tank/a/b\",\"refreservation\":\"5G\""));
+        assert!(r.unwrap_err().contains("guarantee"));
+        // airbag and guarantee exclude each other
+        let r = mutated(|t| t.replace("\"airbag\":false,\"demanded\":true", "\"airbag\":true,\"guarantee\":true,\"demanded\":true"));
+        assert!(r.unwrap_err().contains("exclude each other"));
     }
 
     #[test]

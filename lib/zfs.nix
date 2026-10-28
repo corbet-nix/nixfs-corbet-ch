@@ -7,7 +7,7 @@
 # tool in ../tools/nixfs-zfs; this file decides WHAT it is allowed to do.
 #
 #   catalog   attrset  "<pool>/<path>" -> entry. The authority for every dataset's properties.
-#             entry = { properties = { <zfs property> = "<value>"; }; type; create; children; airbag; note; }
+#             entry = { properties = { <zfs property> = "<value>"; }; type; create; children; airbag; guarantee; note; }
 #             A child states only what differs from its parent (ZFS inheritance), see docs/zfs-datasets.md.
 #   demand    list of dataset names one machine needs.
 #   closure   demand + install list + every ancestor.
@@ -27,6 +27,7 @@ let
     "create"
     "children"
     "airbag"
+    "guarantee"
     "note"
   ];
 
@@ -70,6 +71,7 @@ let
     create = entry.create or "auto";
     children = entry.children or "managed";
     airbag = entry.airbag or false;
+    guarantee = entry.guarantee or false;
     note = entry.note or null;
   };
 
@@ -183,6 +185,9 @@ let
           builtins.isAttrs e && !builtins.isBool ne.airbag
         ) "catalog: '${n}' airbag must be a boolean"
         ++ lib.optional (
+          builtins.isAttrs e && !builtins.isBool ne.guarantee
+        ) "catalog: '${n}' guarantee must be a boolean"
+        ++ lib.optional (
           builtins.isAttrs e && !builtins.isBool ne.sparse
         ) "catalog: '${n}' sparse must be a boolean"
         ++ lib.optional (
@@ -212,8 +217,14 @@ let
           ) "catalog: '${n}' sets ${k}='${v}': no quotas, ever (only 'none' is allowed)"
           ++
             lib.optional
-              (validValue v && builtins.elem k policy.reservationOnlyOnAirbag && v != "none" && !ne.airbag)
-              "catalog: '${n}' sets ${k}='${v}' but is not an airbag dataset (reservations are allowed only on the pool reserve)"
+              (
+                validValue v
+                && builtins.elem k policy.reservationOnlyOnAirbag
+                && v != "none"
+                && !ne.airbag
+                && !(ne.guarantee == true && k == "refreservation")
+              )
+              "catalog: '${n}' sets ${k}='${v}' but is not an airbag dataset and not a guarantee dataset (a floor is a refreservation on a dataset marked guarantee = true; reservations are otherwise allowed only on the pool reserve)"
         ) (builtins.attrNames props)
       ) names;
       airbagErrors = lib.concatMap (
@@ -225,6 +236,22 @@ let
         ++ lib.optional (
           ne.airbag && (eff.${n}.mountpoint or "") != "none"
         ) "catalog: airbag '${n}' must not mount (mountpoint = \"none\")"
+      ) names;
+      # A guarantee is a FLOOR for a dataset (a refreservation: its own space is held for it, descendants and snapshots excluded). Never a ceiling:
+      # quota and refquota stay forbidden for everybody (neverSet). It may not also be the airbag; a filesystem that carries one mounts (the
+      # airbag is the dataset that does not); a volume carries one only when it is thick (a sparse volume holds no space by definition).
+      guaranteeErrors = lib.concatMap (
+        n:
+        let
+          ne = norm.${n};
+        in
+        lib.optional (ne.guarantee == true && ne.airbag) "catalog: '${n}' is both airbag and guarantee"
+        ++ lib.optional (
+          ne.guarantee == true && ne.type == "filesystem" && (eff.${n}.mountpoint or "") == "none"
+        ) "catalog: guarantee '${n}' must mount (a filesystem with mountpoint none is the airbag's shape)"
+        ++ lib.optional (
+          ne.guarantee == true && ne.type == "volume" && ne.sparse
+        ) "catalog: guarantee '${n}' is a sparse volume (a thin volume holds no space)"
       ) names;
       volumeErrors = lib.concatMap (
         n:
@@ -241,7 +268,7 @@ let
         ++ lib.optional (ne.type == "filesystem" && ne.sparse) "catalog: filesystem '${n}' sets sparse"
       ) names;
     in
-    nameErrors ++ parentErrors ++ entryErrors ++ propErrors ++ airbagErrors ++ volumeErrors;
+    nameErrors ++ parentErrors ++ entryErrors ++ propErrors ++ airbagErrors ++ guaranteeErrors ++ volumeErrors;
 
   # The creation-time properties of everything that may be created must be fully specified after
   # inheritance, or a dataset could be made with a value nobody chose.
@@ -343,6 +370,7 @@ let
           create = norm.${n}.create;
           children = norm.${n}.children;
           airbag = norm.${n}.airbag;
+          guarantee = norm.${n}.guarantee;
           demanded = builtins.elem n asked;
           own = norm.${n}.properties;
           effective = eff.${n};

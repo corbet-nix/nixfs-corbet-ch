@@ -167,7 +167,7 @@ fn drift_class(p: &Policy, d: &Dataset, prop: &str, want: &str, have: &str) -> D
             _ => DriftClass::Manual,
         };
     }
-    if p.reservation_only_on_airbag.contains(prop) && d.airbag {
+    if p.reservation_only_on_airbag.contains(prop) && (d.airbag || (d.guarantee && prop == "refreservation")) {
         return DriftClass::Mutable;
     }
     if p.is_apply_safe(prop) {
@@ -655,6 +655,7 @@ mod tests {
             sparse: false,
             auto_create: true,
             airbag: false,
+            guarantee: false,
             demanded: true,
             own: BTreeMap::new(),
             effective: BTreeMap::new(),
@@ -669,6 +670,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_guarantee_floor_is_repairable_a_reservation_on_it_is_not_a_floor() {
+        let p = Policy::load().unwrap();
+        let mut d = sparse_volume("tank/v");
+        d.sparse = false;
+        d.guarantee = true;
+        assert_eq!(drift_class(&p, &d, "refreservation", "5G", "none"), DriftClass::Mutable);
+        let plain = Dataset { guarantee: false, ..d.clone() };
+        assert_ne!(drift_class(&p, &plain, "refreservation", "5G", "none"), DriftClass::Mutable);
+    }
+
     fn sparse_volume(name: &str) -> Dataset {
         Dataset {
             name: name.into(),
@@ -676,6 +688,7 @@ mod tests {
             sparse: true,
             auto_create: true,
             airbag: false,
+            guarantee: false,
             demanded: true,
             own: [("volsize".to_string(), "8M".to_string())].into(),
             effective: [

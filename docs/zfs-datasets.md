@@ -47,7 +47,8 @@ generic fixtures for its tests.
 | `sparse` | thin-provisioned volume (`zfs create -s -V`): no refreservation is taken. Only on a volume; default false | `false` |
 | `create` | `auto`, or `manual` (never created by the service, only reported; for datasets that need a human, such as an encrypted one) | `auto` |
 | `children` | `managed`, or `runtime` (descendants are made by software and are not reported as unexpected) | `managed` |
-| `airbag` | the only kind of dataset allowed a `(ref)reservation` (the pool reserve) | `false` |
+| `airbag` | the dataset allowed a `(ref)reservation` of any size: the pool reserve (it does not mount) | `false` |
+| `guarantee` | a FLOOR: the dataset may carry a `refreservation` (its own space is held for it, snapshots and descendants excluded), never a quota or refquota. A filesystem that carries one must mount (the airbag is the one that does not); a sparse volume cannot (it holds no space by definition). Excludes `airbag` | `false` |
 | `note` | free text | none |
 
 Inheritance follows ZFS: a child starts from the parent's effective properties. These are not
@@ -71,7 +72,7 @@ are fixed at creation and can only be changed by recreating the volume; `volsize
 | 2 | every catalog key has its parent in the catalog, one pool per name prefix, legal names | the tree is complete |
 | 3 | for every dataset in the closure the creation-time properties are fully specified after inheritance: `casesensitivity`, `normalization`, `utf8only`, `acltype` (filesystems); `volsize`, `volblocksize` (volumes) | they cannot be fixed later |
 | 4 | property values are strings from the known value sets for the closed enums | catches `true` for `on` |
-| 5 | no `quota`/`refquota` other than `none`; `reservation`/`refreservation` other than `none` only on an `airbag` dataset, which must not mount | house rule: no quotas, ever |
+| 5 | no `quota`/`refquota` other than `none`; `reservation`/`refreservation` other than `none` only on an `airbag` dataset (which must not mount), or a `refreservation` (a floor, never a ceiling) on a `guarantee` dataset | house rule: no ceilings, ever (Julian 2026-10-28: "a lower boundary but not an upper boundary") |
 | 6 | `manual` datasets are not on the install list | disko cannot make them either |
 | 7 | the same dataset is not defined by two catalog files | one authority |
 
@@ -143,7 +144,7 @@ host without disko is not forced to import it.
 | `nonInherited` | `canmount`, `quota`, `refquota`, `reservation`, `refreservation`, `filesystem_limit`, `snapshot_limit`, `volsize`, `volblocksize`, `keylocation`: not carried from parent to child |
 | `volumeProperties` | what a volume takes from its parent (compression, checksum, copies, dedup, logbias, caches, sync, readonly, ...); no namespace, ACL or mount properties |
 | `neverSet` | `quota`, `refquota`, the `*_limit` family: only `none` is accepted |
-| `reservationOnlyOnAirbag` | `reservation`, `refreservation`: only on an `airbag` dataset |
+| `reservationOnlyOnAirbag` | `reservation`, `refreservation`: only on an `airbag` dataset; `refreservation` also on a `guarantee` dataset |
 | `applySafe` | what `apply` mode may change: `recordsize`, `compression`, `sync`, caches, `redundant_metadata`, `logbias`, `copies`, `dedup`, `checksum`, `atime`, `relatime`, `xattr`, `dnodesize`, `exec`, `setuid`, `devices`, `aclmode`, `aclinherit`, `snapdir`, `direct`, `special_small_blocks`, user properties; `volsize` only upwards, the airbag's reservation only on the airbag |
 
 Everything else (`mountpoint`, `canmount`, `acltype`, `readonly`, `longname`, shrinking a volume) is reported as `manual`.
