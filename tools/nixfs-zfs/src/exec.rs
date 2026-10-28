@@ -139,7 +139,7 @@ fn oversubscription(m: &Manifest, zfs: &dyn Zfs) -> Vec<String> {
         if held == 0 {
             continue;
         }
-        let Ok(got) = zfs.get(&[pool.clone()], &["used".to_string(), "available".to_string()]) else {
+        let Ok(got) = zfs.get(std::slice::from_ref(pool), &["used".to_string(), "available".to_string()]) else {
             continue;
         };
         let num = |k: &str| -> Option<u128> { got.get(pool)?.get(k)?.value.trim().parse().ok() };
@@ -172,7 +172,7 @@ fn unmounted_path_ancestor(m: &Manifest, zfs: &dyn Zfs, d: &Dataset) -> Option<S
         }
         // Held back only on a definite "no" or when the ancestor cannot be read at all (it does not exist): an ancestor whose state
         // this ZFS does not report is not guessed at.
-        let down = match zfs.get(&[x.name.clone()], &["mounted".to_string()]) {
+        let down = match zfs.get(std::slice::from_ref(&x.name), &["mounted".to_string()]) {
             Ok(g) => g.get(&x.name).and_then(|r| r.get("mounted")).is_some_and(|r| r.value == "no"),
             Err(_) => true,
         };
