@@ -126,7 +126,7 @@ fn non_empty(path: &str) -> Option<usize> {
 
 /// Findings about the space that reservations claim in a pool. Sizes come from the pool root (`used` + `available`); an unreadable pool
 /// is skipped, never guessed at.
-///   - oversubscribed: the declared floors and the airbag add up to more than a TENTH of the pool (the headroom ZFS should keep free
+///   - oversubscribed: the declared floors and the airbag add up to more than a FIFTH of the pool (ZFS keeps 10-20% free as headroom
 ///     anyway), so they cannot all be held without the pool living on its slop; the rule holds on any pool size.
 ///   - unmanaged reservations: live reservations on datasets the catalog does not declare as airbag or guarantee (a hand-set reservation of
 ///     an old dataset): not counted in the rule above, reported by name so they are not forgotten.
@@ -144,9 +144,9 @@ fn oversubscription(m: &Manifest, zfs: &dyn Zfs) -> Vec<String> {
             let num = |k: &str| -> Option<u128> { got.get(pool)?.get(k)?.value.trim().parse().ok() };
             if let (Some(used), Some(avail)) = (num("used"), num("available")) {
                 let size = used + avail;
-                if held > size / 10 {
+                if held > size / 5 {
                     out.push(format!(
-                        "oversubscribed: the floors and the airbag of pool {pool} add up to {held} bytes, more than a tenth of its {size} bytes"
+                        "oversubscribed: the floors and the airbag of pool {pool} add up to {held} bytes, more than a fifth of its {size} bytes"
                     ));
                 }
             }
@@ -379,6 +379,12 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
                 .drift
                 .iter()
                 .filter(|d| d.class == DriftClass::Mutable && d.root)
+                .filter(|d| {
+                    m.apply_only.is_empty()
+                        || (m.apply_only.iter().any(|c| c == "floor")
+                            && d.property == "refreservation"
+                            && by_name.get(d.dataset.as_str()).is_some_and(|x| x.guarantee))
+                })
             {
                 let (label, res) = match &d.action {
                     Action::Set(v) => ("set", zfs.set(&d.dataset, &d.property, v)),
@@ -1010,9 +1016,9 @@ mod tests {
     }
 
     #[test]
-    fn floors_that_add_up_to_more_than_a_tenth_of_a_pool_are_a_finding() {
+    fn floors_that_add_up_to_more_than_a_fifth_of_a_pool_are_a_finding() {
         let p = Policy::load().unwrap();
-        // a pool of 20 GiB (used + available) and a floor of 15 GiB; a 1000 GiB pool holds 15 GiB well under a tenth
+        // a pool of 20 GiB (used + available) and a floor of 15 GiB; a 1000 GiB pool holds 15 GiB well under a fifth
         let small = FakeZfs::new(
             "tank",
             &[("casesensitivity", "mixed"), ("normalization", "formC"), ("utf8only", "on"), ("acltype", "nfsv4"), ("recordsize", "1M"), ("mounted", "yes"), ("used", "5368709120"), ("available", "16106127360")],
@@ -1041,6 +1047,26 @@ mod tests {
         assert!(w[0].contains("tank/old") && w[0].contains("10737418240"), "{}", w[0]);
         // the declared floor of tank/a/b is not "unmanaged"
         assert!(!w[0].contains("tank/a/b"), "{}", w[0]);
+    }
+
+    #[test]
+    fn apply_only_floor_repairs_the_floor_and_leaves_other_drift_reported() {
+        let p = Policy::load().unwrap();
+        let mut m = with_floor(5);
+        m.apply_only = vec!["floor".into()];
+        let z = zfs_with_root("yes");
+        run(&m, &z, &p, opts(Mode::Report)); // creates everything
+        {
+            let mut ds = z.datasets.borrow_mut();
+            let live = &mut ds.get_mut("tank/a/b").unwrap().1;
+            live.insert("refreservation".into(), "1G".into());
+            live.insert("recordsize".into(), "64K".into());
+        }
+        let r = run(&m, &z, &p, late(Mode::Apply));
+        let sets = z.calls.borrow().sets.clone();
+        assert!(sets.iter().any(|(n, k, _)| n == "tank/a/b" && k == "refreservation"), "{sets:?}");
+        assert!(!sets.iter().any(|(_, k, _)| k == "recordsize"), "{sets:?}");
+        assert!(r.plan.pools.iter().flat_map(|p| p.drift.iter()).any(|d| d.property == "recordsize"), "other drift stays reported");
     }
 
     #[test]

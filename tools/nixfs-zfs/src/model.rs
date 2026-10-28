@@ -65,6 +65,8 @@ pub struct Manifest {
     pub mode: Mode,
     pub create: bool,
     pub fail_on_drift: bool,
+    /// Drift classes that apply mode may repair; empty = every mutable drift. Known: "floor" (refreservation of a guarantee dataset).
+    pub apply_only: Vec<String>,
     pub pools: Vec<String>,
     pub datasets: Vec<Dataset>,
     /// Every dataset name the catalog knows, for the present-undemanded / unexpected split.
@@ -153,6 +155,13 @@ impl Manifest {
             .get("failOnDrift")
             .and_then(Json::as_bool)
             .ok_or("manifest: 'failOnDrift' is not a bool")?;
+        let apply_only = match root.get("applyOnly") {
+            None => Vec::new(),
+            some => string_list(some, "manifest.applyOnly")?,
+        };
+        if let Some(bad) = apply_only.iter().find(|c| c.as_str() != "floor") {
+            return Err(format!("manifest: unknown applyOnly class {bad:?} (known: \"floor\")"));
+        }
         let pools = string_list(root.get("pools"), "manifest.pools")?;
         if pools.is_empty() || pools.iter().any(|p| !valid_component(p)) {
             return Err("manifest: pools must be a non-empty list of pool names".into());
@@ -316,6 +325,7 @@ impl Manifest {
             mode,
             create,
             fail_on_drift,
+            apply_only,
             pools,
             datasets,
             catalog,
@@ -352,6 +362,13 @@ pub mod tests {
              "effective":{"casesensitivity":"mixed","normalization":"formC","utf8only":"on","acltype":"nfsv4","recordsize":"128K","mountpoint":"/tank/a/b"}}
           ]}"#
         .to_string()
+    }
+
+    #[test]
+    fn apply_only_knows_floor_and_nothing_else() {
+        let ok = mutated(|j| j.replacen("\"failOnDrift\": false,", "\"failOnDrift\": false, \"applyOnly\": [\"floor\"],", 1)).unwrap();
+        assert_eq!(ok.apply_only, vec!["floor".to_string()]);
+        assert!(mutated(|j| j.replacen("\"failOnDrift\": false,", "\"failOnDrift\": false, \"applyOnly\": [\"all\"],", 1)).is_err());
     }
 
     #[test]

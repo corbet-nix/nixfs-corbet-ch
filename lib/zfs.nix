@@ -353,6 +353,7 @@ let
       mode ? "report",
       create ? true,
       failOnDrift ? false,
+      applyOnly ? [ ],
     }:
     let
       norm = normalise catalog;
@@ -361,7 +362,7 @@ let
       asked = lib.unique (demand ++ install);
       body = {
         schema = 1;
-        inherit mode create failOnDrift;
+        inherit mode create failOnDrift applyOnly;
         pools = lib.unique (map poolOf closure);
         datasets = map (n: {
           name = n;

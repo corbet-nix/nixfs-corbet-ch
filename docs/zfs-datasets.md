@@ -70,7 +70,7 @@ A floor is a `refreservation`: the space is held for that dataset's OWN data, sn
 include them, and is not allowed on a guarantee dataset). It is a lower boundary, never an upper one: quota and refquota stay forbidden.
 Lowering a floor in the catalog is an ordinary repairable change; RAISING one can fail on a full pool (`size is greater than available
 space`): in `apply` mode that is one reported failure for that dataset, the other repairs still run, and the run result is `error`. The
-tool also warns, at plan time, when the floors and the airbag of a pool add up to more than a TENTH of it (`oversubscribed`: the headroom ZFS should keep free anyway; it holds on any pool size), and it names live reservations on datasets the catalog does not declare as airbag or guarantee (`unmanaged reservations`, e.g. one set by hand on an old dataset): those are not counted in the tenth, but not forgotten. On a volume, a
+tool also warns, at plan time, when the floors and the airbag of a pool add up to more than a FIFTH of it (`oversubscribed`: the headroom ZFS should keep free anyway; it holds on any pool size), and it names live reservations on datasets the catalog does not declare as airbag or guarantee (`unmanaged reservations`, e.g. one set by hand on an old dataset): those are not counted in the fifth, but not forgotten. On a volume, a
 guarantee below the volume's `volsize` is a PARTIAL floor (a thick volume reserves its full `volsize` by itself); a sparse volume cannot be
 a guarantee. Nothing inherits a floor: `refreservation` is not inherited, so a child has none unless it declares its own.
 
@@ -128,6 +128,7 @@ refusal or error (`failOnDrift` makes drift fail too).
 | `create` | bool, default true | allow creation of missing datasets |
 | `interval` | systemd calendar string or null | periodic drift report |
 | `failOnDrift` | bool | drift makes the unit fail |
+| `applyOnly` | list | classes apply mode may repair (empty = all mutable drift); `"floor"` = refreservation of a guarantee dataset, every other drift stays reported |
 | `statusDir`, `prometheusFile` | path / null | status output |
 | `package` | package | the tool (built from this repo with the consumer's `pkgs`) |
 | `manifest`, `closure`, `disko` | read-only | what the service reads; the demanded closure; `disko.devices.zpool.<pool>` attribute sets to wire |

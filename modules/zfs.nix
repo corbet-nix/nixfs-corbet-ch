@@ -41,7 +41,7 @@ let
 
   manifest = z.manifest {
     inherit catalog;
-    inherit (cfg) mode create failOnDrift;
+    inherit (cfg) mode create failOnDrift applyOnly;
     demand = cfg.demand;
     install = installNames;
   };
@@ -119,6 +119,15 @@ in
       type = lib.types.bool;
       default = true;
       description = "Create demanded datasets that do not exist. When false they are only reported as missing.";
+    };
+
+    applyOnly = lib.mkOption {
+      type = lib.types.listOf (lib.types.enum [ "floor" ]);
+      default = [ ];
+      description = ''
+        Drift classes that apply mode may repair; every other drift stays reported. Empty means all mutable drift.
+        "floor": the refreservation of a `guarantee` dataset. Use with mode = "apply" for a host whose plane must only keep the floors.
+      '';
     };
 
     failOnDrift = lib.mkOption {
