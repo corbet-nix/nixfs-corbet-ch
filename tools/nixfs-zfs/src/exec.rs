@@ -151,32 +151,43 @@ fn oversubscription(m: &Manifest, zfs: &dyn Zfs) -> Vec<String> {
                 }
             }
         }
-        // live reservations outside the declared floors
+        // live reservations outside the declared floors: filesystems only (a thick volume carries refreservation = volsize by default and is
+        // not a hand-set floor), both reservation properties, up to five names with the property and value, sorted
         let declared: std::collections::BTreeSet<&str> = m
             .datasets
             .iter()
             .filter(|d| d.airbag || d.guarantee)
             .map(|d| d.name.as_str())
             .collect();
-        if let Ok(names) = zfs.list(pool) {
-            let names: Vec<String> = names.into_keys().collect();
-            if let Ok(got) = zfs.get(&names, &["refreservation".to_string()]) {
-                let mut loose: Vec<(&String, u128)> = Vec::new();
+        if let Ok(all) = zfs.list(pool) {
+            let names: Vec<String> = all
+                .iter()
+                .filter(|(n, t)| t.as_str() == "filesystem" && !declared.contains(n.as_str()))
+                .map(|(n, _)| n.clone())
+                .collect();
+            let props = ["reservation".to_string(), "refreservation".to_string()];
+            if let Ok(got) = zfs.get(&names, &props) {
+                let mut loose: Vec<(String, &str, u128)> = Vec::new();
                 for n in &names {
-                    if declared.contains(n.as_str()) {
-                        continue;
-                    }
-                    let v = got.get(n).and_then(|r| r.get("refreservation")).and_then(|r| r.value.trim().parse::<u128>().ok()).unwrap_or(0);
-                    if v > 0 {
-                        loose.push((n, v));
+                    for prop in ["reservation", "refreservation"] {
+                        let v = got
+                            .get(n)
+                            .and_then(|r| r.get(prop))
+                            .and_then(|r| r.value.trim().parse::<u128>().ok())
+                            .unwrap_or(0);
+                        if v > 0 {
+                            loose.push((n.clone(), prop, v));
+                        }
                     }
                 }
                 if !loose.is_empty() {
-                    let total: u128 = loose.iter().map(|(_, v)| v).sum();
+                    let total: u128 = loose.iter().map(|(_, _, v)| v).sum();
+                    let shown: Vec<String> = loose.iter().take(5).map(|(n, p, v)| format!("{n} {p}={v}")).collect();
+                    let more = if loose.len() > 5 { format!(" and {} more", loose.len() - 5) } else { String::new() };
                     out.push(format!(
-                        "unmanaged reservations in pool {pool}: {} dataset(s) hold {total} bytes outside the catalog's floors (e.g. {})",
+                        "unmanaged reservations in pool {pool}: {} setting(s) hold {total} bytes outside the catalog's floors ({}{more})",
                         loose.len(),
-                        loose[0].0
+                        shown.join(", ")
                     ));
                 }
             }
@@ -1030,6 +1041,34 @@ mod tests {
         assert!(w[0].contains("tank/old") && w[0].contains("10737418240"), "{}", w[0]);
         // the declared floor of tank/a/b is not "unmanaged"
         assert!(!w[0].contains("tank/a/b"), "{}", w[0]);
+    }
+
+    #[test]
+    fn a_thick_volume_is_not_an_unmanaged_reservation_and_plain_reservation_is_found() {
+        let p = Policy::load().unwrap();
+        let z = zfs_with_root("yes");
+        run(&with_floor(1), &z, &p, opts(Mode::Report));
+        z.add("tank/vol", "volume", &[("refreservation", "10737418240")]);
+        let r = run(&with_floor(1), &z, &p, late(Mode::Report));
+        assert!(!r.warnings.iter().any(|w| w.contains("unmanaged reservations")), "{:?}", r.warnings);
+        z.add("tank/old", "filesystem", &[("reservation", "4096")]);
+        let r = run(&with_floor(1), &z, &p, late(Mode::Report));
+        let w: Vec<_> = r.warnings.iter().filter(|w| w.contains("unmanaged reservations")).collect();
+        assert_eq!(w.len(), 1, "{:?}", r.warnings);
+        assert!(w[0].contains("tank/old reservation=4096") && !w[0].contains("tank/vol"), "{}", w[0]);
+    }
+
+    #[test]
+    fn the_unmanaged_list_shows_five_names_and_counts_the_rest() {
+        let p = Policy::load().unwrap();
+        let z = zfs_with_root("yes");
+        run(&with_floor(1), &z, &p, opts(Mode::Report));
+        for i in 0..7 {
+            z.add(&format!("tank/old{i}"), "filesystem", &[("refreservation", "4096")]);
+        }
+        let r = run(&with_floor(1), &z, &p, late(Mode::Report));
+        let w = r.warnings.iter().find(|w| w.contains("unmanaged reservations")).unwrap();
+        assert!(w.contains("and 2 more") && w.contains("tank/old0 refreservation=4096"), "{}", w);
     }
 
 }
