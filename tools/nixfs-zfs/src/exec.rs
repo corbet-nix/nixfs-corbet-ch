@@ -124,6 +124,37 @@ fn non_empty(path: &str) -> Option<usize> {
     (n > 0).then_some(n)
 }
 
+/// Findings about space that the declared floors and the airbag claim together: when they add up to more than half of a pool, the floors
+/// cannot all be held comfortably (a raised floor would fail on a full pool, and the pool would live on its slop). Sizes are read from
+/// the pool root (`used` + `available`); an unreadable pool is skipped, never guessed at.
+fn oversubscription(m: &Manifest, zfs: &dyn Zfs) -> Vec<String> {
+    let mut out = Vec::new();
+    for pool in &m.pools {
+        let mut held: u128 = 0;
+        for d in m.datasets.iter().filter(|d| d.pool() == pool.as_str() && (d.airbag || d.guarantee)) {
+            if let Some(v) = d.own.get("refreservation").and_then(|v| crate::canon::parse_size(v)) {
+                held += v;
+            }
+        }
+        if held == 0 {
+            continue;
+        }
+        let Ok(got) = zfs.get(&[pool.clone()], &["used".to_string(), "available".to_string()]) else {
+            continue;
+        };
+        let num = |k: &str| -> Option<u128> { got.get(pool)?.get(k)?.value.trim().parse().ok() };
+        if let (Some(used), Some(avail)) = (num("used"), num("available")) {
+            let size = used + avail;
+            if held > size / 2 {
+                out.push(format!(
+                    "oversubscribed: the floors and the airbag of pool {pool} add up to {held} bytes, more than half of its {size} bytes"
+                ));
+            }
+        }
+    }
+    out
+}
+
 fn mountpoint_of(d: &Dataset) -> &str {
     d.effective.get("mountpoint").map(String::as_str).unwrap_or("")
 }
@@ -190,6 +221,7 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
         }
     };
     let first = plan(m, &snap, policy, &popts);
+    report.warnings.extend(oversubscription(m, zfs));
 
     let mut changed = false;
     let by_name: BTreeMap<&str, &Dataset> =
@@ -390,6 +422,8 @@ pub mod fake {
         pub datasets: RefCell<BTreeMap<String, (String, Local)>>,
         pub calls: RefCell<Calls>,
         pub fail_create: Option<String>,
+        /// Make `zfs set` of this (dataset, property) fail the way a full pool does.
+        pub fail_set: Option<(String, String)>,
         /// Make `zfs create` ignore one creation-time property (to prove created-wrong is caught).
         pub corrupt_on_create: Option<(String, String)>,
     }
@@ -422,6 +456,7 @@ pub mod fake {
                 datasets: RefCell::new(ds),
                 calls: RefCell::new(Calls::default()),
                 fail_create: None,
+                fail_set: None,
                 corrupt_on_create: None,
             }
         }
@@ -559,6 +594,9 @@ pub mod fake {
             Ok(())
         }
         fn set(&self, name: &str, prop: &str, value: &str) -> Result<(), String> {
+            if self.fail_set.as_ref().is_some_and(|(n, p)| n == name && p == prop) {
+                return Err("size is greater than available space".into());
+            }
             let mut ds = self.datasets.borrow_mut();
             let e = ds.get_mut(name).ok_or("no such dataset")?;
             e.1.insert(prop.into(), value.into());
@@ -894,6 +932,59 @@ mod tests {
         let z = zfs_with_root("yes");
         run(&m, &z, &p, late(Mode::Report));
         assert_eq!(z.calls.borrow().mounts, ["tank/a", "tank/a/b"]);
+    }
+
+
+    fn with_floor(gib: u32) -> Manifest {
+        let text = sample_json()
+            .replace("\"airbag\":false,\"demanded\":true", "\"airbag\":false,\"guarantee\":true,\"demanded\":true")
+            .replace("\"own\":{\"recordsize\":\"128K\"}", &format!("\"own\":{{\"recordsize\":\"128K\",\"refreservation\":\"{gib}G\"}}"))
+            .replace("\"mountpoint\":\"/tank/a/b\"", &format!("\"mountpoint\":\"/tank/a/b\",\"refreservation\":\"{gib}G\""));
+        Manifest::parse(&text, &Policy::load().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_floor_that_cannot_be_raised_is_one_reported_failure_and_the_rest_still_applies() {
+        let p = Policy::load().unwrap();
+        let m = with_floor(5);
+        let mut z = zfs_with_root("yes");
+        run(&m, &z, &p, opts(Mode::Report)); // creates everything
+        {
+            let mut ds = z.datasets.borrow_mut();
+            let live = &mut ds.get_mut("tank/a/b").unwrap().1;
+            live.insert("refreservation".into(), "1G".into()); // the floor drifted down
+            live.insert("recordsize".into(), "64K".into()); // and another mutable property drifted
+        }
+        z.fail_set = Some(("tank/a/b".into(), "refreservation".into()));
+        let r = run(&m, &z, &p, late(Mode::Apply));
+        let floor_errors: Vec<_> = r.errors.iter().filter(|e| e.contains("refreservation")).collect();
+        assert_eq!(floor_errors.len(), 1, "{:?}", r.errors);
+        assert!(floor_errors[0].contains("size is greater than available space"));
+        assert!(
+            z.calls.borrow().sets.iter().any(|(n, k, v)| n == "tank/a/b" && k == "recordsize" && v == "128K"),
+            "the other property is still repaired: {:?}",
+            z.calls.borrow().sets
+        );
+        assert_eq!(r.result(), "error");
+    }
+
+    #[test]
+    fn floors_that_add_up_to_more_than_half_of_a_pool_are_a_finding() {
+        let p = Policy::load().unwrap();
+        // a pool of 20 GiB (used + available) and a floor of 15 GiB
+        let small = FakeZfs::new(
+            "tank",
+            &[("casesensitivity", "mixed"), ("normalization", "formC"), ("utf8only", "on"), ("acltype", "nfsv4"), ("recordsize", "1M"), ("mounted", "yes"), ("used", "5368709120"), ("available", "16106127360")],
+        );
+        let r = run(&with_floor(15), &small, &p, late(Mode::Report));
+        assert!(r.warnings.iter().any(|w| w.contains("oversubscribed")), "{:?}", r.warnings);
+        // the same floor on a 1000 GiB pool is fine
+        let big = FakeZfs::new(
+            "tank",
+            &[("casesensitivity", "mixed"), ("normalization", "formC"), ("utf8only", "on"), ("acltype", "nfsv4"), ("recordsize", "1M"), ("mounted", "yes"), ("used", "5368709120"), ("available", "1073741824000")],
+        );
+        let r = run(&with_floor(15), &big, &p, late(Mode::Report));
+        assert!(!r.warnings.iter().any(|w| w.contains("oversubscribed")), "{:?}", r.warnings);
     }
 
 }

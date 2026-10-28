@@ -64,6 +64,16 @@ are fixed at creation and can only be changed by recreating the volume; `volsize
 `reservation`/`refreservation` other than `none` fails the run, and a live sparse volume whose
 `refreservation` is non-zero is reported as drift.
 
+### Floors (`guarantee`)
+
+A floor is a `refreservation`: the space is held for that dataset's OWN data, snapshots and descendants excluded (a `reservation` would
+include them, and is not allowed on a guarantee dataset). It is a lower boundary, never an upper one: quota and refquota stay forbidden.
+Lowering a floor in the catalog is an ordinary repairable change; RAISING one can fail on a full pool (`size is greater than available
+space`): in `apply` mode that is one reported failure for that dataset, the other repairs still run, and the run result is `error`. The
+tool also warns, at plan time, when the floors and the airbag of a pool add up to more than half of it (`oversubscribed`). On a volume, a
+guarantee below the volume's `volsize` is a PARTIAL floor (a thick volume reserves its full `volsize` by itself); a sparse volume cannot be
+a guarantee. Nothing inherits a floor: `refreservation` is not inherited, so a child has none unless it declares its own.
+
 ## Evaluation-time checks (a failed check fails the build)
 
 | # | Check | Why |
