@@ -128,7 +128,7 @@ refusal or error (`failOnDrift` makes drift fail too).
 | `create` | bool, default true | allow creation of missing datasets |
 | `interval` | systemd calendar string or null | periodic drift report |
 | `failOnDrift` | bool | drift makes the unit fail |
-| `applyOnly` | list | classes apply mode may repair (empty = all mutable drift); `"floor"` = refreservation of a guarantee dataset, every other drift stays reported |
+| `applyOnly` | list | classes apply mode may repair (empty = all mutable drift); `"floor"` = refreservation of a guarantee dataset, every other drift stays reported; not combinable with `failOnDrift` (asserted); creation stays governed by `create`; removing a floor from the catalog does not release it on such a host (the `unmanaged reservations` warning names it: clear it by hand or run once in full apply mode) |
 | `statusDir`, `prometheusFile` | path / null | status output |
 | `package` | package | the tool (built from this repo with the consumer's `pkgs`) |
 | `manifest`, `closure`, `disko` | read-only | what the service reads; the demanded closure; `disko.devices.zpool.<pool>` attribute sets to wire |

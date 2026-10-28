@@ -126,6 +126,8 @@ in
       default = [ ];
       description = ''
         Drift classes that apply mode may repair; every other drift stays reported. Empty means all mutable drift.
+        Not combinable with failOnDrift (asserted). Creation of missing datasets stays governed by `create`, it is not drift.
+        Removing a floor from the catalog does not release it on such a host: the unmanaged-reservations warning names it; clear it by hand or run once in full apply mode.
         "floor": the refreservation of a `guarantee` dataset. Use with mode = "apply" for a host whose plane must only keep the floors.
       '';
     };
@@ -271,6 +273,10 @@ in
     );
 
     assertions = [
+      {
+        assertion = cfg.applyOnly == [ ] || !cfg.failOnDrift;
+        message = "nixfs.zfs: failOnDrift cannot be combined with applyOnly: the drift outside the allowed classes stays reported by design, so the unit would fail for ever";
+      }
       {
         assertion = ok;
         message = ''
