@@ -549,6 +549,25 @@ in
     )
     "beforeMount=false"
   )
+  (check "zfs module: the start timeout is 2 min when the unit sits before zfs-mount, 10 min when it does not, and follows an override" (
+    let
+      before = evalZfs { nixfs.zfs.demand = [ "tank/data/app1" ]; };
+      after = evalZfs {
+        nixfs.zfs = {
+          beforeMount = false;
+          demand = [ "tank/data/app1" ];
+        };
+      };
+      custom = evalZfs {
+        nixfs.zfs = {
+          timeoutStartSec = "5min";
+          demand = [ "tank/data/app1" ];
+        };
+      };
+      t = c: c.systemd.services.nixfs-zfs-converge.serviceConfig.TimeoutStartSec;
+    in
+    t before == "2min" && t after == "10min" && t custom == "5min"
+  ) "timeoutStartSec")
   (check "zfs module: the disko rendering is exposed per pool and the module writes no disko option" (
     good.nixfs.zfs.disko.tank.datasets."sys/root".mountpoint == "/" && !(good ? disko)
   ) "disko.tank")

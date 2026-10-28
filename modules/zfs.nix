@@ -165,12 +165,14 @@ in
 
     timeoutStartSec = lib.mkOption {
       type = lib.types.str;
-      default = "2min";
-      example = "10min";
+      default = if cfg.beforeMount then "2min" else "10min";
+      defaultText = lib.literalExpression ''if config.nixfs.zfs.beforeMount then "2min" else "10min"'';
+      example = "5min";
       description = ''
         How long one run may take before systemd kills it. When the unit is ordered before `zfs-mount.service` (`beforeMount`), this is also
-        the longest the host's mount pass can be held up by a hung run, so keep it bounded: a normal run on a Frankfurt node takes about
-        10 to 12 seconds (measured 2026-10-28: 12 s, 10 s, 10 s on three nodes with the full catalog), 44 s on corbet-server's 445 datasets.
+        the longest the host's mount pass can be held up by a hung run, so the default there is bounded to 2 minutes: a normal run on a
+        Frankfurt node takes about 10 to 12 seconds (measured 2026-10-28: 12 s, 10 s, 10 s on three nodes with the full catalog). A host that
+        does not order the unit before the mount pass (corbet-server: 44 s for 445 datasets) keeps the old 10 minutes.
       '';
     };
 
