@@ -124,9 +124,12 @@ fn non_empty(path: &str) -> Option<usize> {
     (n > 0).then_some(n)
 }
 
-/// Findings about space that the declared floors and the airbag claim together: when they add up to more than half of a pool, the floors
-/// cannot all be held comfortably (a raised floor would fail on a full pool, and the pool would live on its slop). Sizes are read from
-/// the pool root (`used` + `available`); an unreadable pool is skipped, never guessed at.
+/// Findings about the space that reservations claim in a pool. Sizes come from the pool root (`used` + `available`); an unreadable pool
+/// is skipped, never guessed at.
+///   - oversubscribed: the declared floors and the airbag add up to more than a TENTH of the pool (the headroom ZFS should keep free
+///     anyway), so they cannot all be held without the pool living on its slop; the rule holds on any pool size.
+///   - unmanaged reservations: live reservations on datasets the catalog does not declare as airbag or guarantee (a hand-set reservation of
+///     an old dataset): not counted in the rule above, reported by name so they are not forgotten.
 fn oversubscription(m: &Manifest, zfs: &dyn Zfs) -> Vec<String> {
     let mut out = Vec::new();
     for pool in &m.pools {
@@ -136,19 +139,46 @@ fn oversubscription(m: &Manifest, zfs: &dyn Zfs) -> Vec<String> {
                 held += v;
             }
         }
-        if held == 0 {
-            continue;
+        let root = zfs.get(std::slice::from_ref(pool), &["used".to_string(), "available".to_string()]);
+        if let Ok(got) = &root {
+            let num = |k: &str| -> Option<u128> { got.get(pool)?.get(k)?.value.trim().parse().ok() };
+            if let (Some(used), Some(avail)) = (num("used"), num("available")) {
+                let size = used + avail;
+                if held > size / 10 {
+                    out.push(format!(
+                        "oversubscribed: the floors and the airbag of pool {pool} add up to {held} bytes, more than a tenth of its {size} bytes"
+                    ));
+                }
+            }
         }
-        let Ok(got) = zfs.get(std::slice::from_ref(pool), &["used".to_string(), "available".to_string()]) else {
-            continue;
-        };
-        let num = |k: &str| -> Option<u128> { got.get(pool)?.get(k)?.value.trim().parse().ok() };
-        if let (Some(used), Some(avail)) = (num("used"), num("available")) {
-            let size = used + avail;
-            if held > size / 2 {
-                out.push(format!(
-                    "oversubscribed: the floors and the airbag of pool {pool} add up to {held} bytes, more than half of its {size} bytes"
-                ));
+        // live reservations outside the declared floors
+        let declared: std::collections::BTreeSet<&str> = m
+            .datasets
+            .iter()
+            .filter(|d| d.airbag || d.guarantee)
+            .map(|d| d.name.as_str())
+            .collect();
+        if let Ok(names) = zfs.list(pool) {
+            let names: Vec<String> = names.into_keys().collect();
+            if let Ok(got) = zfs.get(&names, &["refreservation".to_string()]) {
+                let mut loose: Vec<(&String, u128)> = Vec::new();
+                for n in &names {
+                    if declared.contains(n.as_str()) {
+                        continue;
+                    }
+                    let v = got.get(n).and_then(|r| r.get("refreservation")).and_then(|r| r.value.trim().parse::<u128>().ok()).unwrap_or(0);
+                    if v > 0 {
+                        loose.push((n, v));
+                    }
+                }
+                if !loose.is_empty() {
+                    let total: u128 = loose.iter().map(|(_, v)| v).sum();
+                    out.push(format!(
+                        "unmanaged reservations in pool {pool}: {} dataset(s) hold {total} bytes outside the catalog's floors (e.g. {})",
+                        loose.len(),
+                        loose[0].0
+                    ));
+                }
             }
         }
     }
@@ -969,9 +999,9 @@ mod tests {
     }
 
     #[test]
-    fn floors_that_add_up_to_more_than_half_of_a_pool_are_a_finding() {
+    fn floors_that_add_up_to_more_than_a_tenth_of_a_pool_are_a_finding() {
         let p = Policy::load().unwrap();
-        // a pool of 20 GiB (used + available) and a floor of 15 GiB
+        // a pool of 20 GiB (used + available) and a floor of 15 GiB; a 1000 GiB pool holds 15 GiB well under a tenth
         let small = FakeZfs::new(
             "tank",
             &[("casesensitivity", "mixed"), ("normalization", "formC"), ("utf8only", "on"), ("acltype", "nfsv4"), ("recordsize", "1M"), ("mounted", "yes"), ("used", "5368709120"), ("available", "16106127360")],
@@ -985,6 +1015,21 @@ mod tests {
         );
         let r = run(&with_floor(15), &big, &p, late(Mode::Report));
         assert!(!r.warnings.iter().any(|w| w.contains("oversubscribed")), "{:?}", r.warnings);
+    }
+
+
+    #[test]
+    fn a_hand_set_reservation_outside_the_floors_is_reported_by_name() {
+        let p = Policy::load().unwrap();
+        let z = zfs_with_root("yes");
+        run(&with_floor(1), &z, &p, opts(Mode::Report)); // creates the declared datasets
+        z.add("tank/old", "filesystem", &[("refreservation", "10737418240")]);
+        let r = run(&with_floor(1), &z, &p, late(Mode::Report));
+        let w: Vec<_> = r.warnings.iter().filter(|w| w.contains("unmanaged reservations")).collect();
+        assert_eq!(w.len(), 1, "{:?}", r.warnings);
+        assert!(w[0].contains("tank/old") && w[0].contains("10737418240"), "{}", w[0]);
+        // the declared floor of tank/a/b is not "unmanaged"
+        assert!(!w[0].contains("tank/a/b"), "{}", w[0]);
     }
 
 }

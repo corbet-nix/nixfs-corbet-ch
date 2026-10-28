@@ -70,7 +70,7 @@ A floor is a `refreservation`: the space is held for that dataset's OWN data, sn
 include them, and is not allowed on a guarantee dataset). It is a lower boundary, never an upper one: quota and refquota stay forbidden.
 Lowering a floor in the catalog is an ordinary repairable change; RAISING one can fail on a full pool (`size is greater than available
 space`): in `apply` mode that is one reported failure for that dataset, the other repairs still run, and the run result is `error`. The
-tool also warns, at plan time, when the floors and the airbag of a pool add up to more than half of it (`oversubscribed`). On a volume, a
+tool also warns, at plan time, when the floors and the airbag of a pool add up to more than a TENTH of it (`oversubscribed`: the headroom ZFS should keep free anyway; it holds on any pool size), and it names live reservations on datasets the catalog does not declare as airbag or guarantee (`unmanaged reservations`, e.g. one set by hand on an old dataset): those are not counted in the tenth, but not forgotten. On a volume, a
 guarantee below the volume's `volsize` is a PARTIAL floor (a thick volume reserves its full `volsize` by itself); a sparse volume cannot be
 a guarantee. Nothing inherits a floor: `refreservation` is not inherited, so a child has none unless it declares its own.
 
