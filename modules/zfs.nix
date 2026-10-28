@@ -163,6 +163,17 @@ in
       description = "Where the machine-readable result of the last run is written (atomically).";
     };
 
+    timeoutStartSec = lib.mkOption {
+      type = lib.types.str;
+      default = "2min";
+      example = "10min";
+      description = ''
+        How long one run may take before systemd kills it. When the unit is ordered before `zfs-mount.service` (`beforeMount`), this is also
+        the longest the host's mount pass can be held up by a hung run, so keep it bounded: a normal run on a Frankfurt node takes about
+        10 to 12 seconds (measured 2026-10-28: 12 s, 10 s, 10 s on three nodes with the full catalog), 44 s on corbet-server's 445 datasets.
+      '';
+    };
+
     stampFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -288,7 +299,7 @@ in
         Type = "oneshot";
         StateDirectory = "nixfs-zfs";
         RuntimeDirectory = "nixfs-zfs";
-        TimeoutStartSec = "10min";
+        TimeoutStartSec = cfg.timeoutStartSec;
         Nice = 10;
         NoNewPrivileges = true;
         # No ProtectHome/PrivateTmp/ProtectSystem: each puts the unit in a mount namespace of its own, and a
