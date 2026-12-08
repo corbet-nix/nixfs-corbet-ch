@@ -51,3 +51,15 @@ nixpkgs, not because it was skipped.
 **What would settle it:** the first time a host meets a volume it cannot identify. Record what it
 was; that is the experiment. Until then any addition would be speculative, and shipping a package
 nobody has needed is a worse default than shipping a gap somebody will report.
+
+## 004 — the ZFS dataset plane: defaults that are reasoned, not measured
+
+The converge service (docs/zfs-datasets.md) ships with defaults nobody has measured on a long-running host.
+
+| Default | Reasoning as it stands | What would settle it |
+|---|---|---|
+| `interval = "daily"`, `RandomizedDelaySec = 15m` | drift is slow-moving; a day keeps the status file fresh enough for monitoring and costs one `zfs get` pass | the real cost of a pass on a pool with thousands of datasets (a pass over 444 demanded datasets took 87 s over ssh, much less locally); the first drift that mattered and how long it sat unseen |
+| `TimeoutStartSec = 10min`, tool timeout 300 s per `zfs` call | a hung `zfs get` on a suspended pool must not hold boot for ever; ten minutes is far above any observed pass | a pool that is slow rather than hung (SMR, degraded) |
+| the `applySafe` allow-list | everything on it can be set live without remounting or losing data | an `apply` run on a real host; any property that surprised someone belongs off the list |
+| one `zfs get` per 40 datasets | keeps the argument list far below the kernel limit | a pool where the dataset names are very long |
+| `mountCreated` only for filesystems with `canmount=on` and a path other than `/` | a dataset the service just made should be where the catalog says, but never over `/` | a host where something else mounts first |

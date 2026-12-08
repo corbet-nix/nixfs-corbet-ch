@@ -44,6 +44,10 @@
       # Two different backends now, resolved per platform -- see modules/nixfs.nix's header for
       # why "one file, both backends" was tried first and abandoned.
       nixosModules.nixfs = ./modules/install.nix;
+
+      # The declarative ZFS dataset plane (a separate concern from the toolchain, so it is not part
+      # of `default`): a catalog, per-machine demand, and a create-only convergence service.
+      nixosModules.zfs = ./modules/zfs.nix;
       nixosModules.default = self.nixosModules.nixfs;
       systemManagerModules.nixfs = ./modules/arch.nix;
       systemManagerModules.default = self.systemManagerModules.nixfs;
@@ -53,6 +57,10 @@
       lib.catalogue = import ./lib/catalogue.nix { };
       lib.resolve = import ./lib/resolve.nix { inherit lib; };
 
+      # The pure half of the declarative ZFS dataset plane: catalog resolution, the checks, the
+      # manifest the converge tool reads, the disko rendering. See docs/zfs-datasets.md.
+      lib.zfs = import ./lib/zfs.nix { inherit lib; };
+
       # Every filesystem the catalogue knows, for the hosts that want the lot. Exported rather
       # than left to each consumer to hand-copy, so a format added here reaches them on the next
       # lock bump instead of silently missing from a list somebody typed once:
@@ -60,12 +68,26 @@
       #   nixfs.filesystems = inputs.nixfs.lib.allFilesystems;
       lib.allFilesystems = lib.attrNames (import ./lib/catalogue.nix { }).filesystems;
 
+      # The converge tool, for hosts that want it without the module.
+      packages = forAllSystems (system: {
+        nixfs-zfs = (pkgsFor system).callPackage ./pkgs/nixfs-zfs.nix { };
+
+        # NixOS VM tests against real pools. Heavy, so a package and not a check:
+        #   nix build .#zfs-vm-tests
+        zfs-vm-tests = import ./checks/zfs-vm.nix {
+          pkgs = pkgsFor system;
+          inherit lib;
+          zfsModule = self.nixosModules.zfs;
+        };
+      });
+
       checks = forAllSystems (
         system:
         import ./checks {
           pkgs = pkgsFor system;
           inherit lib nixpkgs system;
           nixosModule = self.nixosModules.nixfs;
+          zfsModule = self.nixosModules.zfs;
           archModule = self.systemManagerModules.nixfs;
           systemManagerLib = system-manager.lib;
         }
