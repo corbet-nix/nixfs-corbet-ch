@@ -279,6 +279,22 @@ whatever owns the pool. The ZFS userland stays out of the toolchain; the
 converge service uses `config.boot.zfs.package`, matching the loaded kernel
 module.
 
+## Design direction
+
+Design decisions for the system this repository is part of. Items under "Planned" are not built yet.
+
+- Every host follows one storage layout.
+- nixfs covers filesystems, nixstorage covers hardware; site-specific values live outside these repos.
+- Mount anchors express the medium (/solid for SSD, /hdd for HDD) with the same tree below.
+- Datasets use mixed case sensitivity and POSIX ACLs.
+- ZFS by default, XFS where ZFS does not fit; btrfs is not used.
+- Names are lowercase.
+
+Planned:
+
+- One master tree of locations; hosts enable what their roles need; each location defines settings per filesystem.
+- DRBD volumes use XFS.
+
 ## Licence
 
 Outbound licence is `MIT OR Apache-2.0`. See `LICENSE-MIT` and `LICENSE-APACHE`; every source file carries `SPDX-License-Identifier: MIT OR Apache-2.0`.
