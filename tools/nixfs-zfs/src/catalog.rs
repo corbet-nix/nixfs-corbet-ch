@@ -647,7 +647,7 @@ mod tests {
             runtime,
             keep_user_prefix: &[],
             notes,
-            stamp: "2026-01-01",
+            stamp: "2000-01-01",
         };
         generate(&input, &Policy::load().unwrap()).unwrap()
     }

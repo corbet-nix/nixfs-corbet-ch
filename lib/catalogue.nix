@@ -357,8 +357,8 @@
         parameters; nvme-cli covers NVMe; lsscsi and sg3_utils give device topology and direct
         SCSI/enclosure queries; lspci says what is attached to the PCI bus and at what link speed.
 
-        usbutils (lsusb) moved out to the sibling nixusb repo 2026-08-04: USB device tooling is
-        that repo's domain, and it is composed on hosts (the Arch container among them) that
+        usbutils (lsusb) moved out to the sibling nixusb repo: USB device tooling is
+        that repo's domain, and it is composed on hosts (a container among them) that
         deliberately do not compose nixfs at all -- see this catalogue's own header and nixfs's
         `filesystems` option doc for why a host with no block devices of its own is right to skip
         this whole module. pciutils stays here: PCI enumeration is genuinely storage-bus-adjacent

@@ -28,14 +28,14 @@ generic fixtures for its tests.
 
 ```nix
 {
-  pools.solid.options = { ashift = "12"; autotrim = "on"; };     # zpool create -o   (disko, install time)
+  pools.tank.options = { ashift = "12"; autotrim = "on"; };     # zpool create -o   (disko, install time)
   datasets = {
-    "solid" = { properties = { casesensitivity = "mixed"; normalization = "formC"; utf8only = "on";
+    "tank" = { properties = { casesensitivity = "mixed"; normalization = "formC"; utf8only = "on";
                                acltype = "nfsv4"; recordsize = "1M"; compression = "zstd"; }; };
-    "solid/apps" = { properties = { casesensitivity = "sensitive"; acltype = "posixacl"; }; };
-    "solid/apps/data" = { properties.recordsize = "32K"; };
-    "solid/apps/data/forgejo" = { };                              # inherits everything
-    "solid/apps/containers/k3s/containerd" = { children = "runtime"; };  # software creates the children
+    "tank/apps" = { properties = { casesensitivity = "sensitive"; acltype = "posixacl"; }; };
+    "tank/apps/data" = { properties.recordsize = "32K"; };
+    "tank/apps/data/forgejo" = { };                              # inherits everything
+    "tank/apps/containers/k3s/containerd" = { children = "runtime"; };  # software creates the children
   };
 }
 ```
@@ -82,7 +82,7 @@ a guarantee. Nothing inherits a floor: `refreservation` is not inherited, so a c
 | 2 | every catalog key has its parent in the catalog, one pool per name prefix, legal names | the tree is complete |
 | 3 | for every dataset in the closure the creation-time properties are fully specified after inheritance: `casesensitivity`, `normalization`, `utf8only`, `acltype` (filesystems); `volsize`, `volblocksize` (volumes) | they cannot be fixed later |
 | 4 | property values are strings from the known value sets for the closed enums | catches `true` for `on` |
-| 5 | no `quota`/`refquota` other than `none`; `reservation`/`refreservation` other than `none` only on an `airbag` dataset (which must not mount), or a `refreservation` (a floor, never a ceiling) on a `guarantee` dataset | house rule: no ceilings, ever (Julian 2026-10-28: "a lower boundary but not an upper boundary") |
+| 5 | no `quota`/`refquota` other than `none`; `reservation`/`refreservation` other than `none` only on an `airbag` dataset (which must not mount), or a `refreservation` (a floor, never a ceiling) on a `guarantee` dataset | house rule: no ceilings, ever (only lower bounds) |
 | 6 | `manual` datasets are not on the install list | disko cannot make them either |
 | 7 | the same dataset is not defined by two catalog files | one authority |
 

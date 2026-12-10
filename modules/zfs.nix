@@ -58,7 +58,7 @@ in
     catalogs = lib.mkOption {
       type = lib.types.listOf (lib.types.either lib.types.path lib.types.attrs);
       default = [ ];
-      example = lib.literalExpression "[ ./catalog/zfs/solid.nix ]";
+      example = lib.literalExpression "[ ./catalog/zfs/tank.nix ]";
       description = ''
         Catalog files (or attribute sets) of the form `{ pools.<pool>.options = { ... }; datasets = { "<pool>/<path>" = { properties = { ... }; }; }; }`.
         A dataset defined by two catalogs is an error: there is one authority.
@@ -71,8 +71,8 @@ in
       type = lib.types.listOf lib.types.str;
       default = [ ];
       example = [
-        "solid/apps/data/forgejo"
-        "solid/apps/dbs/postgres/pg18"
+        "tank/apps/data/forgejo"
+        "tank/apps/dbs/postgres/pg18"
       ];
       description = ''
         The datasets this machine uses, by full name. Every module that needs a dataset adds its
@@ -83,7 +83,7 @@ in
 
     install = lib.mkOption {
       default = { };
-      example = lib.literalExpression ''{ "solid/system/root".mountpoint = "/"; "solid/system/nix".mountpoint = "/nix"; }'';
+      example = lib.literalExpression ''{ "tank/system/root".mountpoint = "/"; "tank/system/nix".mountpoint = "/nix"; }'';
       type = lib.types.attrsOf (
         lib.types.submodule {
           options.mountpoint = lib.mkOption {
@@ -182,8 +182,8 @@ in
       description = ''
         How long one run may take before systemd kills it. When the unit is ordered before `zfs-mount.service` (`beforeMount`), this is also
         the longest the host's mount pass can be held up by a hung run, so the default there is bounded to 2 minutes: a normal run on a
-        Frankfurt node takes about 10 to 12 seconds (measured 2026-10-28: 12 s, 10 s, 10 s on three nodes with the full catalog). A host that
-        does not order the unit before the mount pass (corbet-server: 44 s for 445 datasets) keeps the old 10 minutes.
+        small remote node takes about 10 to 12 seconds with the full catalog. A host that
+        does not order the unit before the mount pass (a large server: 44 s for 445 datasets) keeps the old 10 minutes.
       '';
     };
 
@@ -239,7 +239,7 @@ in
         The effective properties (after inheritance) of every dataset in the catalogs, for other
         modules that need a fact about a dataset, such as its mountpoint:
 
-            config.nixfs.zfs.properties."solid/apps/dbs/postgres/shared".mountpoint
+            config.nixfs.zfs.properties."tank/apps/dbs/postgres/shared".mountpoint
       '';
     };
 
@@ -251,7 +251,7 @@ in
         root dataset's `-O` set and the datasets in `install` (and their ancestors) with every
         creation-time property explicit. Wire it yourself:
 
-            disko.devices.zpool.solid = config.nixfs.zfs.disko.solid;
+            disko.devices.zpool.tank = config.nixfs.zfs.disko.tank;
       '';
     };
   };
