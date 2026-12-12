@@ -61,6 +61,10 @@
       # manifest the converge tool reads, the disko rendering. See docs/zfs-datasets.md.
       lib.zfs = import ./lib/zfs.nix { inherit lib; };
 
+      # The master tree of storage locations: the shape of a tree, its checks, and the paths a
+      # machine ticks. Data only; the tree itself lives in the consumer's inventory.
+      lib.tree = import ./lib/tree.nix { inherit lib; };
+
       # Every filesystem the catalogue knows, for the hosts that want the lot. Exported rather
       # than left to each consumer to hand-copy, so a format added here reaches them on the next
       # lock bump instead of silently missing from a list somebody typed once:

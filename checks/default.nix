@@ -165,13 +165,24 @@ let
   };
 
   zfsChecks = import ./zfs.nix {
-    inherit lib pkgs nixpkgs system;
+    inherit
+      lib
+      pkgs
+      nixpkgs
+      system
+      ;
     inherit (fixtures) check;
     nixosModule = zfsModule;
   };
 
+  treeChecks = import ./tree.nix {
+    inherit lib;
+    inherit (fixtures) check;
+  };
+
   results =
     zfsChecks
+    ++ treeChecks
     ++ catalogueChecks
     ++ defaultsChecks
     ++ filesystemsChecks

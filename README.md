@@ -279,9 +279,24 @@ whatever owns the pool. The ZFS userland stays out of the toolchain; the
 converge service uses `config.boot.zfs.package`, matching the loaded kernel
 module.
 
+## The master tree of storage locations
+
+`lib.tree` describes one tree of locations for every machine. A tree has
+anchors (where it is rooted, one per medium), named volumes beside them, nodes
+(each a decided location with the place its decision is recorded) and machines
+(each names its anchor and ticks the nodes its roles need). `lib.tree.check`
+returns the tree or fails evaluation with every error at once: a segment that
+is not lowercase, a node whose parent is not a node, a node on an unknown
+volume, a status other than `ruled` or `declared`, a machine that ticks an
+unknown node or a node without its parent. `lib.tree.paths tree "<machine>"`
+lists the absolute paths that machine ticks. An undecided location is not a
+node. The tree itself is inventory data and stays with the consumer.
+
+This is declaration only: nothing is created, mounted or moved from it.
+
 ## Roadmap
 
-- Support for a master tree of storage locations: a host enables the locations its roles need, and each location carries settings per filesystem.
+- Settings per filesystem for each location of the master tree, and the ZFS plane reading its demand from the ticked nodes.
 
 ## Licence
 
