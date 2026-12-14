@@ -106,27 +106,17 @@ pub fn render(m: &Manifest, d: &Dataset) -> Option<String> {
     if let Some(n) = &doc.not_here {
         out.push_str(&format!("Not here: {n}\n"));
     }
-    // The children whose directory an application owns have no README of their own: their line is here.
-    let mut held = Vec::new();
-    for k in &kids {
-        let kd = doc_of(m, &k.name, &empty);
-        if kd.readme == ReadmeAt::Parent {
-            held.push(format!(
-                "- {}: {}\n",
-                k.name.rsplit('/').next().unwrap_or(""),
-                purpose_of(m, k, kd)
-            ));
-        }
-    }
+    // The children whose directory an application owns have no README of their own: they are named here.
+    let mut held: Vec<String> = kids
+        .iter()
+        .filter(|k| doc_of(m, &k.name, &empty).readme == ReadmeAt::Parent)
+        .map(|k| k.name.rsplit('/').next().unwrap_or("").to_string())
+        .collect();
+    held.sort();
     if !held.is_empty() {
-        out.push_str("Held here (the application owns that directory):\n");
-        held.sort();
-        for h in held.iter().take(40) {
-            out.push_str(h);
-        }
-        if held.len() > 40 {
-            out.push_str(&format!("- and {} more\n", held.len() - 40));
-        }
+        let shown = held.iter().take(30).cloned().collect::<Vec<_>>().join(", ");
+        let more = if held.len() > 30 { format!(" and {} more", held.len() - 30) } else { String::new() };
+        out.push_str(&format!("Owned by applications (no README inside): {shown}{more}\n"));
     }
     Some(out)
 }
@@ -436,7 +426,7 @@ mod tests {
         assert!(t.contains("Backup: no plan on this dataset itself\n"));
         assert!(t.contains("Not here: user files\n"));
         // a child whose directory an application owns is a line here, and has no README of its own
-        assert!(t.contains("- db: database cluster\n"));
+        assert!(t.contains("Owned by applications (no README inside): db\n"));
         let db = m.datasets.iter().find(|d| d.name == "tank/apps/db").unwrap();
         assert!(render(&m, db).is_none());
         // a received dataset is read-only: no README
