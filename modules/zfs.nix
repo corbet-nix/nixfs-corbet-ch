@@ -41,10 +41,12 @@ let
 
   manifest = z.manifest {
     inherit catalog;
-    inherit (cfg) mode create failOnDrift applyOnly;
+    inherit (cfg) mode create failOnDrift applyOnly docs;
+    nodes = cfg.nodes;
     demand = cfg.demand;
     install = installNames;
   };
+  docErrors = z.checkDocs { inherit catalog; inherit (cfg) docs; };
   manifestFile = pkgs.writeText "nixfs-zfs-manifest.json" (builtins.toJSON manifest);
 
   zfsPackage = config.boot.zfs.package;
@@ -119,6 +121,32 @@ in
       type = lib.types.bool;
       default = true;
       description = "Create demanded datasets that do not exist. When false they are only reported as missing.";
+    };
+
+    docs = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything);
+      default = { };
+      example = {
+        "tank/apps" = {
+          purpose = "application state";
+          naming = "one folder per application";
+        };
+      };
+      description = ''
+        The node documents: what the README.md of a dataset says and which names the node may hold. Keys per dataset: purpose, naming,
+        backup, notHere, allow, content, readme (see lib/zfs.nix docKeys). The README text is GENERATED from these and the catalog; nothing is hand-kept.
+      '';
+    };
+
+    nodes = {
+      check = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Let every convergence run also compare each layout node with its declaration (declared child datasets, `docs.<name>.allow` and README.md)
+          and report every stranger (name, size, age) and every missing or differing README. Report only: it never changes or deletes anything and never blocks the stamp.
+        '';
+      };
     };
 
     applyOnly = lib.mkOption {
@@ -273,6 +301,10 @@ in
     );
 
     assertions = [
+      {
+        assertion = docErrors == [ ];
+        message = "nixfs.zfs.docs: ${lib.concatStringsSep "; " docErrors}";
+      }
       {
         assertion = cfg.applyOnly == [ ] || !cfg.failOnDrift;
         message = "nixfs.zfs: failOnDrift cannot be combined with applyOnly: the drift outside the allowed classes stays reported by design, so the unit would fail for ever";

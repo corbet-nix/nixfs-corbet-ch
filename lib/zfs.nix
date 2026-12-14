@@ -31,6 +31,52 @@ let
     "note"
   ];
 
+  # What a node document (`docs.<dataset>`) may say. Every key is optional text (or a list of names for `allow`):
+  #   purpose  what belongs here; naming  what a child is called; backup  backed up or not; notHere  the common mistake
+  #   allow    extra names a layout node may hold besides its child datasets and README.md (declared directories)
+  #   content  "free" (the files are the content: never checked) or "layout" (only declared names allowed); default: layout when the dataset has child datasets
+  #   readme   "node" (a README.md in the dataset, default), "parent" (an application owns the directory: the text is a line in the parent's README) or "none"
+  docKeys = [
+    "purpose"
+    "naming"
+    "backup"
+    "notHere"
+    "allow"
+    "content"
+    "readme"
+  ];
+
+  # Errors of a docs attrset against a catalog: unknown dataset, unknown key, wrong type or value.
+  checkDocs =
+    { catalog, docs }:
+    lib.concatLists (
+      lib.mapAttrsToList (
+        n: d:
+        lib.optional (!builtins.hasAttr n catalog) "docs: '${n}' is not a dataset of the catalog"
+        ++ map (k: "docs.${n}: unknown key '${k}'") (lib.filter (k: !builtins.elem k docKeys) (builtins.attrNames d))
+        ++ lib.concatMap (
+          k:
+          let
+            v = d.${k} or null;
+          in
+          lib.optional (
+            builtins.elem k [ "purpose" "naming" "backup" "notHere" ] && v != null && !validValue v
+          ) "docs.${n}.${k} must be a non-empty one-line string"
+          ++ lib.optional (
+            k == "allow" && !(builtins.isList v && builtins.all validPart v)
+          ) "docs.${n}.allow must be a list of plain names"
+          ++ lib.optional (
+            k == "content" && !builtins.elem v [ "free" "layout" ]
+          ) "docs.${n}.content must be free or layout"
+          ++ lib.optional (
+            k == "readme" && !builtins.elem v [ "node" "parent" "none" ]
+          ) "docs.${n}.readme must be node, parent or none"
+        ) (lib.filter (k: builtins.hasAttr k d) docKeys)
+      ) docs
+    );
+
+  validPart = v: builtins.isString v && builtins.match "[A-Za-z0-9_.:@-]+" v != null && v != "." && v != "..";
+
   # ── names ──────────────────────────────────────────────────────────────────────────────────
   parts = name: lib.splitString "/" name;
   poolOf = name: builtins.head (parts name);
@@ -354,6 +400,8 @@ let
       create ? true,
       failOnDrift ? false,
       applyOnly ? [ ],
+      docs ? { },
+      nodes ? { },
     }:
     let
       norm = normalise catalog;
@@ -373,6 +421,7 @@ let
           airbag = norm.${n}.airbag;
           guarantee = norm.${n}.guarantee;
           demanded = builtins.elem n asked;
+          note = norm.${n}.note;
           own = norm.${n}.properties;
           effective = eff.${n};
         }) closure;
@@ -380,6 +429,11 @@ let
         runtime = lib.filter (n: norm.${n}.children == "runtime") (
           lib.sort (a: b: a < b) (builtins.attrNames catalog)
         );
+        # The node documents (README text and the allowed names of a layout node), keyed by dataset name; see docKeys.
+        docs = lib.filterAttrs (n: _: builtins.hasAttr n catalog) docs;
+        nodes = {
+          check = nodes.check or false;
+        };
       };
     in
     body // { id = builtins.hashString "sha256" (builtins.toJSON body); };
@@ -451,6 +505,8 @@ in
     demandErrors
     check
     mergeCatalogs
+    checkDocs
+    docKeys
     manifest
     diskoPool
     ;

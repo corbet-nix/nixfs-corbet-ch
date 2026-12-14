@@ -652,4 +652,29 @@ in
     in
     !(c.systemd.services ? nixfs-zfs-converge) && !(c.systemd.timers ? nixfs-zfs-converge)
   ) "enable=false")
+  (check "zfs: node documents reach the manifest, and a wrong one is refused" (
+    let
+      docs = {
+        "tank/data" = {
+          purpose = "the data";
+          allow = [ "lost-and-found" ];
+          content = "layout";
+        };
+      };
+      m = z.manifest {
+        inherit catalog docs;
+        demand = [ "tank/data" ];
+        nodes = {
+          check = true;
+        };
+      };
+    in
+    m.docs."tank/data".purpose == "the data"
+    && m.nodes.check
+    && z.checkDocs { inherit catalog docs; } == [ ]
+    && has "not a dataset" (z.checkDocs { inherit catalog; docs."tank/none" = { }; })
+    && has "unknown key" (z.checkDocs { inherit catalog; docs."tank/data".color = "red"; })
+    && has "content must be" (z.checkDocs { inherit catalog; docs."tank/data".content = "maybe"; })
+    && has "plain names" (z.checkDocs { inherit catalog; docs."tank/data".allow = [ "a/b" ]; })
+  ) "docs")
 ]

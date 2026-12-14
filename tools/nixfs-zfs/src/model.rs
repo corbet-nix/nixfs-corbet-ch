@@ -73,6 +73,82 @@ pub struct Manifest {
     pub catalog: BTreeSet<String>,
     /// Catalog subtrees whose descendants software creates.
     pub runtime: Vec<String>,
+    /// The node documents by dataset name (README text and the allowed names of a layout node).
+    pub docs: BTreeMap<String, Doc>,
+    /// The catalog `note` of a dataset (the default purpose line of its README).
+    pub notes: BTreeMap<String, String>,
+    /// Whether a convergence run also compares the nodes with their declaration (report only).
+    pub check_nodes: bool,
+}
+
+/// Where the README of a node lives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ReadmeAt {
+    /// In the dataset itself.
+    #[default]
+    Node,
+    /// An application owns the directory: the text is a line in the parent's README.
+    Parent,
+    /// No README.
+    None,
+}
+
+/// The declared document of one node. Every field is optional.
+#[derive(Clone, Debug, Default)]
+pub struct Doc {
+    pub purpose: Option<String>,
+    pub naming: Option<String>,
+    pub backup: Option<String>,
+    pub not_here: Option<String>,
+    /// Extra names a layout node may hold besides its child datasets and README.md.
+    pub allow: Vec<String>,
+    /// Some(true) = the files are the content (never checked); Some(false) = layout; None = layout when the dataset has child datasets.
+    pub free: Option<bool>,
+    pub readme: ReadmeAt,
+}
+
+fn parse_doc(name: &str, v: &Json) -> Result<Doc, String> {
+    let obj = v.as_obj().ok_or_else(|| format!("docs.{name} is not an object"))?;
+    let mut d = Doc::default();
+    for (k, val) in obj {
+        let text = |what: &str| -> Result<String, String> {
+            let s = val.as_str().ok_or_else(|| format!("docs.{name}.{what} is not a string"))?;
+            if s.is_empty() || s.chars().any(|c| c.is_control()) {
+                return Err(format!("docs.{name}.{what} must be a non-empty one-line string"));
+            }
+            Ok(s.to_string())
+        };
+        match k.as_str() {
+            "purpose" => d.purpose = Some(text("purpose")?),
+            "naming" => d.naming = Some(text("naming")?),
+            "backup" => d.backup = Some(text("backup")?),
+            "notHere" => d.not_here = Some(text("notHere")?),
+            "allow" => {
+                let l = string_list(Some(val), &format!("docs.{name}.allow"))?;
+                if l.iter().any(|n| n.is_empty() || n.contains('/') || n == "." || n == "..") {
+                    return Err(format!("docs.{name}.allow holds a name that is not a plain file name"));
+                }
+                d.allow = l;
+            }
+            "content" => {
+                d.free = match val.as_str() {
+                    Some("free") => Some(true),
+                    Some("layout") => Some(false),
+                    other => return Err(format!("docs.{name}.content: {other:?} (free or layout)")),
+                }
+            }
+            "readme" => {
+                d.readme = match val.as_str() {
+                    Some("node") => ReadmeAt::Node,
+                    Some("parent") => ReadmeAt::Parent,
+                    Some("none") => ReadmeAt::None,
+                    other => return Err(format!("docs.{name}.readme: {other:?} (node, parent or none)")),
+                }
+            }
+            other => return Err(format!("docs.{name}: unknown key '{other}'")),
+        }
+    }
+    Ok(d)
 }
 
 fn valid_component(c: &str) -> bool {
@@ -171,6 +247,22 @@ impl Manifest {
             .collect();
         let runtime = string_list(root.get("runtime"), "manifest.runtime")?;
 
+        let mut docs: BTreeMap<String, Doc> = BTreeMap::new();
+        if let Some(o) = root.get("docs").and_then(Json::as_obj) {
+            for (n, v) in o {
+                if !catalog.contains(n) {
+                    return Err(format!("docs.{n}: not a dataset of the catalog"));
+                }
+                docs.insert(n.clone(), parse_doc(n, v)?);
+            }
+        }
+        let check_nodes = root
+            .get("nodes")
+            .and_then(|n| n.get("check"))
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
+
+        let mut notes: BTreeMap<String, String> = BTreeMap::new();
         let mut datasets: Vec<Dataset> = Vec::new();
         let mut seen: BTreeSet<String> = BTreeSet::new();
         for (i, d) in root
@@ -204,6 +296,9 @@ impl Manifest {
                         &name[..i]
                     ));
                 }
+            }
+            if let Some(n) = d.get("note").and_then(Json::as_str) {
+                notes.insert(name.clone(), n.to_string());
             }
             let kind = match d.get("type").and_then(Json::as_str) {
                 Some("filesystem") => Kind::Filesystem,
@@ -330,6 +425,9 @@ impl Manifest {
             datasets,
             catalog,
             runtime,
+            docs,
+            notes,
+            check_nodes,
         })
     }
 

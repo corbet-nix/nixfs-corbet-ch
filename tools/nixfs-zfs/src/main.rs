@@ -12,6 +12,7 @@ mod catalog;
 mod exec;
 mod json;
 mod model;
+mod nodes;
 mod plan;
 mod policy;
 mod status;
@@ -30,6 +31,7 @@ usage:
                      [--zfs PATH] [--zpool PATH] [--read-only | --from-dump FILE]
   nixfs-zfs catalog  --pool NAME --dump FILE [--zpool-dump FILE] [--runtime-subtree DATASET]...
                      [--keep-user-prefix PREFIX]... [--notes FILE] [--out FILE]
+  nixfs-zfs nodes    --manifest FILE [--root DIR] [--check] [--write] [--show DATASET|all]...
   nixfs-zfs --version
 ";
 
@@ -87,6 +89,7 @@ fn main() -> ExitCode {
     let result = match cmd.as_str() {
         "converge" => converge(args),
         "catalog" => catalog::command(args_to_vec(args)),
+        "nodes" => nodes_command(args),
         "--version" | "-V" => {
             println!("nixfs-zfs {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
@@ -187,7 +190,25 @@ fn converge(mut a: Args) -> Result<u8, String> {
         read_only: ro,
         host: status::hostname(),
     };
-    let doc = status::to_json(&report, &manifest, &info);
+    let mut doc = status::to_json(&report, &manifest, &info);
+    // The node check is report only: it never changes the result, the stamp or the exit code.
+    let node_report = if manifest.check_nodes && !ro_dump(&dump) {
+        Some(nodes::check(&manifest, std::path::Path::new("/")))
+    } else {
+        None
+    };
+    if let (Some(nr), json::Json::Obj(m)) = (&node_report, &mut doc) {
+        let mut o = json::Json::obj();
+        for (k, v) in nodes::per_kind(nr) {
+            o = o.with(k, v);
+        }
+        let strangers: Vec<json::Json> = nr
+            .findings
+            .iter()
+            .map(|f| json::Json::str(f.line()))
+            .collect();
+        m.insert("nodes".into(), o.with("findings", strangers));
+    }
     let mut write_errors = Vec::new();
     if let Some(p) = &status_path {
         if let Err(e) = status::write_atomic(&PathBuf::from(p), &doc.pretty()) {
@@ -208,6 +229,9 @@ fn converge(mut a: Args) -> Result<u8, String> {
     }
     if !quiet {
         print_summary(&report, &doc);
+        if let Some(nr) = &node_report {
+            print_nodes(nr);
+        }
     }
     for e in &write_errors {
         eprintln!("nixfs-zfs: {e}");
@@ -221,6 +245,77 @@ fn converge(mut a: Args) -> Result<u8, String> {
     } else {
         0
     };
+    Ok(code)
+}
+
+fn ro_dump(dump: &Option<String>) -> bool {
+    // A recorded dump says nothing about the real directories: the node check only runs against the live host.
+    dump.is_some()
+}
+
+fn print_nodes(r: &nodes::CheckReport) {
+    println!(
+        "nixfs-zfs nodes: checked={} absent={} strangers={} readme-missing={} readme-differs={} unreadable={}",
+        r.counts.nodes,
+        r.counts.absent,
+        r.counts.strangers,
+        r.counts.readme_missing,
+        r.counts.readme_differs,
+        r.counts.unreadable
+    );
+    for f in &r.findings {
+        println!("{}", f.line());
+    }
+}
+
+/// `nodes`: show, check or write the generated READMEs. The check exits 1 when it found a stranger or a README that
+/// is missing or differs, 2 on a failure; it never deletes. `--write` only creates or replaces README.md.
+fn nodes_command(mut a: Args) -> Result<u8, String> {
+    let manifest_path = a.value("--manifest")?.ok_or("--manifest is required")?;
+    let root = a.value("--root")?.unwrap_or_else(|| "/".into());
+    let write = a.flag("--write");
+    let mut check = a.flag("--check");
+    let mut show = Vec::new();
+    while let Some(v) = a.value("--show")? {
+        show.push(v);
+    }
+    a.finish()?;
+    let policy = policy::Policy::load()?;
+    let text = fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("cannot read {manifest_path}: {e}"))?;
+    let m = Manifest::parse(&text, &policy)?;
+    let root = PathBuf::from(root);
+    if !write && show.is_empty() {
+        check = true;
+    }
+    for name in &show {
+        for d in m.datasets.iter().filter(|d| name == "all" || &d.name == name) {
+            if let Some(t) = nodes::render(&m, d) {
+                println!("----- {}/{}", nodes::mountpoint(d, &root).map(|p| p.display().to_string()).unwrap_or_default(), nodes::README);
+                print!("{t}");
+            }
+        }
+    }
+    let mut code = 0u8;
+    if write {
+        let (done, failed) = nodes::write(&m, &root);
+        for l in &done {
+            println!("{l}");
+        }
+        for l in &failed {
+            eprintln!("nixfs-zfs: cannot write {l}");
+        }
+        if !failed.is_empty() {
+            code = 2;
+        }
+    }
+    if check {
+        let r = nodes::check(&m, &root);
+        print_nodes(&r);
+        if code == 0 && (r.counts.strangers + r.counts.readme_missing + r.counts.readme_differs > 0) {
+            code = 1;
+        }
+    }
     Ok(code)
 }
 
