@@ -31,7 +31,7 @@ usage:
                      [--zfs PATH] [--zpool PATH] [--read-only | --from-dump FILE]
   nixfs-zfs catalog  --pool NAME --dump FILE [--zpool-dump FILE] [--runtime-subtree DATASET]...
                      [--keep-user-prefix PREFIX]... [--notes FILE] [--out FILE]
-  nixfs-zfs nodes    --manifest FILE [--root DIR] [--check] [--write] [--show DATASET|all]...
+  nixfs-zfs nodes    --manifest FILE [--root DIR] [--check] [--write [--replace-hand-written]] [--show DATASET|all]...
   nixfs-zfs --version
 ";
 
@@ -255,13 +255,14 @@ fn ro_dump(dump: &Option<String>) -> bool {
 
 fn print_nodes(r: &nodes::CheckReport) {
     println!(
-        "nixfs-zfs nodes: checked={} absent={} strangers={} readme-missing={} readme-differs={} unreadable={}",
+        "nixfs-zfs nodes: checked={} absent={} strangers={} readme-missing={} readme-differs={} unreadable={} repository={}",
         r.counts.nodes,
         r.counts.absent,
         r.counts.strangers,
         r.counts.readme_missing,
         r.counts.readme_differs,
-        r.counts.unreadable
+        r.counts.unreadable,
+        r.counts.repository
     );
     for f in &r.findings {
         println!("{}", f.line());
@@ -274,6 +275,7 @@ fn nodes_command(mut a: Args) -> Result<u8, String> {
     let manifest_path = a.value("--manifest")?.ok_or("--manifest is required")?;
     let root = a.value("--root")?.unwrap_or_else(|| "/".into());
     let write = a.flag("--write");
+    let replace_hand_written = a.flag("--replace-hand-written");
     let mut check = a.flag("--check");
     let mut show = Vec::new();
     while let Some(v) = a.value("--show")? {
@@ -298,14 +300,14 @@ fn nodes_command(mut a: Args) -> Result<u8, String> {
     }
     let mut code = 0u8;
     if write {
-        let (done, failed) = nodes::write(&m, &root);
-        for l in &done {
+        let w = nodes::write(&m, &root, replace_hand_written);
+        for l in w.done.iter().chain(&w.skipped).chain(&w.hand) {
             println!("{l}");
         }
-        for l in &failed {
+        for l in &w.failed {
             eprintln!("nixfs-zfs: cannot write {l}");
         }
-        if !failed.is_empty() {
+        if !w.failed.is_empty() {
             code = 2;
         }
     }
