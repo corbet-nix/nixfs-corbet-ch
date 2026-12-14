@@ -31,7 +31,7 @@ usage:
                      [--zfs PATH] [--zpool PATH] [--read-only | --from-dump FILE]
   nixfs-zfs catalog  --pool NAME --dump FILE [--zpool-dump FILE] [--runtime-subtree DATASET]...
                      [--keep-user-prefix PREFIX]... [--notes FILE] [--out FILE]
-  nixfs-zfs nodes    --manifest FILE [--root DIR] [--check] [--write [--replace-hand-written]] [--show DATASET|all]...
+  nixfs-zfs nodes    --manifest FILE [--root DIR] [--check] [--write [--replace-hand-written] [--dry-run]] [--show DATASET|all]...
   nixfs-zfs --version
 ";
 
@@ -276,6 +276,7 @@ fn nodes_command(mut a: Args) -> Result<u8, String> {
     let root = a.value("--root")?.unwrap_or_else(|| "/".into());
     let write = a.flag("--write");
     let replace_hand_written = a.flag("--replace-hand-written");
+    let dry_run = a.flag("--dry-run");
     let mut check = a.flag("--check");
     let mut show = Vec::new();
     while let Some(v) = a.value("--show")? {
@@ -300,7 +301,7 @@ fn nodes_command(mut a: Args) -> Result<u8, String> {
     }
     let mut code = 0u8;
     if write {
-        let w = nodes::write(&m, &root, replace_hand_written);
+        let w = nodes::write(&m, &root, replace_hand_written, dry_run);
         for l in w.done.iter().chain(&w.skipped).chain(&w.hand) {
             println!("{l}");
         }

@@ -377,7 +377,7 @@ pub fn check(m: &Manifest, root: &Path) -> CheckReport {
 /// What `write` did, one line per node it did not leave alone.
 #[derive(Default, Debug)]
 pub struct WriteReport {
-    /// `WROTE <path>`
+    /// `WROTE <path>`; in a dry run `WOULD-CREATE <path>` or `WOULD-REPLACE <path> <hand|generated>`
     pub done: Vec<String>,
     /// `README-SKIPPED <dataset> <path> git`: the node is inside a git work tree.
     pub skipped: Vec<String>,
@@ -390,7 +390,8 @@ pub struct WriteReport {
 /// Create or replace README.md where it is missing or differs: 0444, written beside and renamed over, never anything else.
 /// Never inside a git work tree (whatever the declaration says). An existing README that this tool did not generate is
 /// replaced only when `replace_hand_written` is set; otherwise it is reported and left alone.
-pub fn write(m: &Manifest, root: &Path, replace_hand_written: bool) -> WriteReport {
+/// With `dry_run` the same decisions are made and reported, and nothing is written.
+pub fn write(m: &Manifest, root: &Path, replace_hand_written: bool, dry_run: bool) -> WriteReport {
     let mut rep = WriteReport::default();
     for d in &m.datasets {
         let (Some(mp), Some(text)) = (mountpoint(d, root), render(m, d)) else { continue };
@@ -402,6 +403,7 @@ pub fn write(m: &Manifest, root: &Path, replace_hand_written: bool) -> WriteRepo
             rep.skipped.push(format!("README-SKIPPED {} {} git", d.name, target.display()));
             continue;
         }
+        let mut replaces = "";
         match fs::read(&target) {
             Ok(have) if have == text.as_bytes() => continue,
             Ok(have) => {
@@ -410,6 +412,7 @@ pub fn write(m: &Manifest, root: &Path, replace_hand_written: bool) -> WriteRepo
                     rep.hand.push(format!("README-HAND {} {}", d.name, target.display()));
                     continue;
                 }
+                replaces = if ours { "generated" } else { "hand" };
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => {
@@ -418,7 +421,17 @@ pub fn write(m: &Manifest, root: &Path, replace_hand_written: bool) -> WriteRepo
                     rep.hand.push(format!("README-HAND {} {}", d.name, target.display()));
                     continue;
                 }
+                replaces = "hand";
             }
+        }
+        if dry_run {
+            let line = if replaces.is_empty() {
+                format!("WOULD-CREATE {}", target.display())
+            } else {
+                format!("WOULD-REPLACE {} {replaces}", target.display())
+            };
+            rep.done.push(line);
+            continue;
         }
         let tmp = mp.join(format!(".{README}.nixfs-{}", std::process::id()));
         let res = fs::write(&tmp, &text)
@@ -546,7 +559,7 @@ mod tests {
             fs::create_dir_all(root.join(d)).unwrap();
         }
         let m = manifest(DOCS);
-        let w = write(&m, &root, false);
+        let w = write(&m, &root, false, false);
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         assert_eq!(w.done.len(), 4);
         let p = root.join("tank/apps/README.md");
@@ -560,9 +573,9 @@ mod tests {
         let r = check(&m, &root);
         assert_eq!(r.counts.readme_differs, 1);
         // a rotted file that is not ours is hand-written: left alone without the flag
-        let w = write(&m, &root, false);
+        let w = write(&m, &root, false, false);
         assert_eq!((w.done.len(), w.hand.len()), (0, 1), "{w:?}");
-        let w = write(&m, &root, true);
+        let w = write(&m, &root, true, false);
         assert_eq!(w.done.len(), 1);
         let _ = fs::remove_dir_all(&root);
     }
@@ -583,7 +596,7 @@ mod tests {
         fs::write(root.join("tank/apps/notes.txt"), b"tracked file").unwrap();
         let m = manifest(DOCS);
         // even with the explicit flag
-        let w = write(&m, &root, true);
+        let w = write(&m, &root, true, false);
         assert!(w.skipped.contains(&format!("README-SKIPPED tank/apps {}/tank/apps/README.md git", root.display())), "{w:?}");
         assert_eq!(fs::read_to_string(root.join("tank/apps/README.md")).unwrap(), "the repository's own page\n");
         // other nodes are written; a child dataset inside the work tree is repository content too
@@ -602,7 +615,7 @@ mod tests {
         mk(&root, &ALL);
         mk(&root, &["tank/.git"]);
         let m = manifest(DOCS);
-        let w = write(&m, &root, true);
+        let w = write(&m, &root, true, false);
         assert!(w.done.is_empty(), "{w:?}");
         assert_eq!(w.skipped.len(), 4, "{w:?}"); // tank, apps, web, media (db and rx have no README)
         assert!(!root.join("tank/media/README.md").exists());
@@ -612,10 +625,28 @@ mod tests {
         let outer = scratch("gitabove");
         mk(&outer, &ALL);
         mk(&outer, &[".git"]);
-        let w = write(&m, &outer, false);
+        let w = write(&m, &outer, false, false);
         assert_eq!(w.done.len(), 4, "{w:?}");
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outer);
+    }
+
+    #[test]
+    fn a_dry_run_decides_the_same_and_writes_nothing() {
+        let root = scratch("dry");
+        mk(&root, &ALL);
+        mk(&root, &["tank/media/.git"]);
+        fs::write(root.join("tank/apps/README.md"), "For: people\n").unwrap();
+        let m = manifest(DOCS);
+        let w = write(&m, &root, true, true);
+        assert!(w.done.iter().any(|l| l.starts_with("WOULD-REPLACE ") && l.ends_with("tank/apps/README.md hand")), "{w:?}");
+        assert!(w.done.iter().any(|l| l.starts_with("WOULD-CREATE ") && l.ends_with("tank/README.md")), "{w:?}");
+        assert_eq!(w.skipped.len(), 1, "{w:?}");
+        assert_eq!(fs::read_to_string(root.join("tank/apps/README.md")).unwrap(), "For: people\n");
+        assert!(!root.join("tank/README.md").exists());
+        let w = write(&m, &root, false, true);
+        assert_eq!(w.hand.len(), 1, "{w:?}");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -624,7 +655,7 @@ mod tests {
         mk(&root, &ALL);
         fs::write(root.join("tank/media/.git"), "gitdir: ../elsewhere/.git/worktrees/media\n").unwrap();
         let m = manifest(DOCS);
-        let w = write(&m, &root, true);
+        let w = write(&m, &root, true, false);
         assert_eq!(w.skipped.len(), 1, "{w:?}");
         assert!(w.skipped[0].starts_with("README-SKIPPED tank/media "), "{w:?}");
         assert!(w.skipped[0].ends_with(" git"));
@@ -639,19 +670,19 @@ mod tests {
         mk(&root, &ALL);
         fs::write(root.join("tank/apps/README.md"), "For: people\nNot for: others\n").unwrap();
         let m = manifest(DOCS);
-        let w = write(&m, &root, false);
+        let w = write(&m, &root, false, false);
         assert_eq!(w.hand, vec![format!("README-HAND tank/apps {}/tank/apps/README.md", root.display())], "{w:?}");
         assert_eq!(w.done.len(), 3, "the missing ones are still created: {w:?}");
         assert_eq!(fs::read_to_string(root.join("tank/apps/README.md")).unwrap(), "For: people\nNot for: others\n");
         assert_eq!(check(&m, &root).counts.readme_differs, 1);
-        let w = write(&m, &root, true);
+        let w = write(&m, &root, true, false);
         assert_eq!((w.done.len(), w.hand.len()), (1, 0), "{w:?}");
         assert!(fs::read_to_string(root.join("tank/apps/README.md")).unwrap().contains(GENERATED_MARK));
         // an older text of this tool is replaced without the flag
         let old = format!("# tank/apps\n{GENERATED_MARK}: change the declaration, not this file -->\nPurpose: older\n");
         fs::remove_file(root.join("tank/apps/README.md")).unwrap();
         fs::write(root.join("tank/apps/README.md"), old).unwrap();
-        let w = write(&m, &root, false);
+        let w = write(&m, &root, false, false);
         assert_eq!((w.done.len(), w.hand.len()), (1, 0), "{w:?}");
         let _ = fs::remove_dir_all(&root);
     }
