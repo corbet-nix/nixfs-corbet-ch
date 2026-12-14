@@ -579,13 +579,13 @@ mod tests {
         let root = scratch("gitroot");
         mk(&root, &ALL);
         mk(&root, &["tank/apps/.git"]);
-        fs::write(root.join("tank/apps/README.md"), "the brain's own page\n").unwrap();
+        fs::write(root.join("tank/apps/README.md"), "the repository's own page\n").unwrap();
         fs::write(root.join("tank/apps/notes.txt"), b"tracked file").unwrap();
         let m = manifest(DOCS);
         // even with the explicit flag
         let w = write(&m, &root, true);
         assert!(w.skipped.contains(&format!("README-SKIPPED tank/apps {}/tank/apps/README.md git", root.display())), "{w:?}");
-        assert_eq!(fs::read_to_string(root.join("tank/apps/README.md")).unwrap(), "the brain's own page\n");
+        assert_eq!(fs::read_to_string(root.join("tank/apps/README.md")).unwrap(), "the repository's own page\n");
         // other nodes are written; a child dataset inside the work tree is repository content too
         assert!(root.join("tank/media/README.md").exists());
         assert!(!root.join("tank/apps/web/README.md").exists());
