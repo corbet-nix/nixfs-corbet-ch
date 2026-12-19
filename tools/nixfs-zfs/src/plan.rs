@@ -85,6 +85,46 @@ pub struct Options {
     pub create: bool,
 }
 
+/// How many datasets one `zfs list -d 1` names at most (the command line stays short; a level wider than this takes several listings).
+pub const LIST_BATCH: usize = 100;
+
+/// The live datasets of one pool that the catalog's `children = "runtime"` rows do not hide, read LEVEL BY LEVEL: one `zfs list -d 1`
+/// (batched, `LIST_BATCH` names) per level of the tree, listing each dataset of the level with its direct children. A dataset that is
+/// a runtime row is recorded but never listed below, so what software made under it (20,157 containerd layers on srv) costs nothing.
+/// The cost is bounded by the declared tree: about one listing per level and 100 datasets, never a walk of the whole pool.
+/// A declared dataset below a runtime row (a hand-written catalog may have one) is looked up by name, one listing each.
+/// The result is what a recursive listing would give, minus everything below a runtime row that no row declares.
+pub fn read_live(m: &Manifest, zfs: &dyn Zfs, pool: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut live: BTreeMap<String, String> = BTreeMap::new();
+    let mut listed: BTreeSet<String> = BTreeSet::new();
+    let mut level: Vec<String> = vec![pool.to_string()];
+    while !level.is_empty() {
+        let mut next: Vec<String> = Vec::new();
+        for batch in level.chunks(LIST_BATCH) {
+            for name in batch {
+                listed.insert(name.clone());
+            }
+            for (name, ty) in zfs.list_level(batch)? {
+                if ty == "filesystem" && !listed.contains(&name) && !m.runtime.iter().any(|r| r == &name) {
+                    next.push(name.clone());
+                }
+                live.insert(name, ty);
+            }
+        }
+        next.sort();
+        next.dedup();
+        level = next;
+    }
+    for d in m.datasets.iter().filter(|d| d.pool() == pool) {
+        if !live.contains_key(&d.name) && m.is_under_runtime(&d.name) {
+            if let Some(ty) = zfs.lookup(&d.name)? {
+                live.insert(d.name.clone(), ty);
+            }
+        }
+    }
+    Ok(live)
+}
+
 /// Read everything the planner needs. Read-only. A pool that is missing or unhealthy is recorded
 /// and not read further.
 pub fn gather(m: &Manifest, zfs: &dyn Zfs) -> Result<Snapshot, String> {
@@ -96,7 +136,7 @@ pub fn gather(m: &Manifest, zfs: &dyn Zfs) -> Result<Snapshot, String> {
         let usable = matches!(h.as_deref(), Some("ONLINE") | Some("DEGRADED"));
         health.insert(pool.clone(), h);
         if usable {
-            live.insert(pool.clone(), zfs.list(pool)?);
+            live.insert(pool.clone(), read_live(m, zfs, pool)?);
             ok_pools.push(pool);
         }
     }

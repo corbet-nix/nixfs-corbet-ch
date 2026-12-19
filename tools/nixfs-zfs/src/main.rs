@@ -11,6 +11,8 @@ mod canon;
 mod catalog;
 mod exec;
 mod json;
+#[cfg(test)]
+mod level_tests;
 mod model;
 mod nodes;
 mod plan;

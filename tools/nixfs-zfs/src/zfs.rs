@@ -33,8 +33,12 @@ pub struct CreateSpec {
 pub trait Zfs {
     /// `Ok(None)` when the pool does not exist or is not imported.
     fn pool_health(&self, pool: &str) -> Result<Option<String>, String>;
-    /// name -> "filesystem" | "volume", for the pool and everything below it.
-    fn list(&self, pool: &str) -> Result<BTreeMap<String, String>, String>;
+    /// Each named dataset and its DIRECT children, one level only (`zfs list -d 1`): name -> "filesystem" | "volume". Never
+    /// recursive: a pool is read level by level (`plan::read_live`), so what lies below a dataset nobody wants read is never walked.
+    /// A name that does not exist is an error here; `lookup` is the call that tolerates it.
+    fn list_level(&self, parents: &[String]) -> Result<BTreeMap<String, String>, String>;
+    /// One dataset by name: `Some(type)`, or `None` when it does not exist.
+    fn lookup(&self, name: &str) -> Result<Option<String>, String>;
     /// Does this OpenZFS know the property?
     fn supported(&self, pool: &str, prop: &str) -> Result<bool, String>;
     fn get(&self, names: &[String], props: &[String]) -> Result<Props, String>;
@@ -124,6 +128,14 @@ impl RealZfs {
         }
     }
 
+    /// `zfs list` of the named datasets with a depth limit. There is no recursive form: this module has no `-r`.
+    fn list_args(&self, depth: &[&str], names: &[String]) -> Result<String, String> {
+        let mut args = vec![s("list"), s("-H"), s("-p"), s("-t"), s("filesystem,volume"), s("-o"), s("name,type")];
+        args.extend(depth.iter().map(|x| s(x)));
+        args.extend(names.iter().cloned());
+        self.zfs_ok(&args)
+    }
+
     fn guard(&self) -> Result<(), String> {
         if self.read_only {
             Err("read-only mode: refusing to change anything".into())
@@ -135,6 +147,17 @@ impl RealZfs {
 
 fn s(x: &str) -> String {
     x.to_string()
+}
+
+fn parse_list_output(text: &str, into: &mut BTreeMap<String, String>) -> Result<(), String> {
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f.len() != 2 || !(f[1] == "filesystem" || f[1] == "volume") {
+            return Err(format!("unparsable zfs list line: {line:?}"));
+        }
+        into.insert(f[0].to_string(), f[1].to_string());
+    }
+    Ok(())
 }
 
 pub fn parse_get_output(text: &str) -> Result<Props, String> {
@@ -188,27 +211,43 @@ impl Zfs for RealZfs {
         Ok(Some(f[1].to_string()))
     }
 
-    fn list(&self, pool: &str) -> Result<BTreeMap<String, String>, String> {
-        let out = self.zfs_ok(&[
-            s("list"),
-            s("-H"),
-            s("-p"),
-            s("-t"),
-            s("filesystem,volume"),
-            s("-o"),
-            s("name,type"),
-            s("-r"),
-            pool.to_string(),
-        ])?;
+    fn list_level(&self, parents: &[String]) -> Result<BTreeMap<String, String>, String> {
         let mut m = BTreeMap::new();
-        for line in out.lines() {
-            let f: Vec<&str> = line.split('\t').collect();
-            if f.len() != 2 || !(f[1] == "filesystem" || f[1] == "volume") {
-                return Err(format!("unparsable zfs list line: {line:?}"));
+        if parents.is_empty() {
+            return Ok(m);
+        }
+        let what = match parents {
+            [one] => format!("listing {one} at depth 1"),
+            [first, rest @ ..] => format!("listing {first} and {} more at depth 1", rest.len()),
+            [] => unreachable!(),
+        };
+        match self.list_args(&["-d", "1"], parents) {
+            Ok(text) => parse_list_output(&text, &mut m).map_err(|e| format!("{what}: {e}"))?,
+            Err(e) if e.contains("does not exist") && parents.len() > 1 => {
+                // A dataset that vanished between two levels (a runtime one): ask again name by name and leave the vanished out.
+                for p in parents {
+                    match self.list_args(&["-d", "1"], std::slice::from_ref(p)) {
+                        Ok(text) => parse_list_output(&text, &mut m).map_err(|e| format!("listing {p} at depth 1: {e}"))?,
+                        Err(e) if e.contains("does not exist") => {}
+                        Err(e) => return Err(format!("listing {p} at depth 1: {e}")),
+                    }
+                }
             }
-            m.insert(f[0].to_string(), f[1].to_string());
+            Err(e) => return Err(format!("{what}: {e}")),
         }
         Ok(m)
+    }
+
+    fn lookup(&self, name: &str) -> Result<Option<String>, String> {
+        match self.list_args(&[], std::slice::from_ref(&name.to_string())) {
+            Ok(text) => {
+                let mut m = BTreeMap::new();
+                parse_list_output(&text, &mut m).map_err(|e| format!("looking up {name}: {e}"))?;
+                Ok(m.remove(name))
+            }
+            Err(e) if e.contains("does not exist") => Ok(None),
+            Err(e) => Err(format!("looking up {name}: {e}")),
+        }
     }
 
     fn supported(&self, pool: &str, prop: &str) -> Result<bool, String> {
@@ -316,18 +355,28 @@ impl Zfs for DumpZfs {
         Ok(self.props.contains_key(pool).then(|| "ONLINE".to_string()))
     }
 
-    fn list(&self, pool: &str) -> Result<BTreeMap<String, String>, String> {
+    fn list_level(&self, parents: &[String]) -> Result<BTreeMap<String, String>, String> {
+        for p in parents {
+            if !self.props.contains_key(p) {
+                return Err(format!("dataset does not exist: {p}"));
+            }
+        }
         let mut m = BTreeMap::new();
         for (name, rows) in &self.props {
-            if name == pool || name.starts_with(&format!("{pool}/")) {
-                let t = rows
-                    .get("type")
-                    .map(|r| r.value.as_str())
-                    .unwrap_or("filesystem");
+            let is_child = name.rsplit_once('/').is_some_and(|(p, _)| parents.iter().any(|x| x == p));
+            if is_child || parents.iter().any(|x| x == name) {
+                let t = rows.get("type").map(|r| r.value.as_str()).unwrap_or("filesystem");
                 m.insert(name.clone(), t.to_string());
             }
         }
         Ok(m)
+    }
+
+    fn lookup(&self, name: &str) -> Result<Option<String>, String> {
+        Ok(self
+            .props
+            .get(name)
+            .map(|rows| rows.get("type").map(|r| r.value.clone()).unwrap_or_else(|| "filesystem".to_string())))
     }
 
     fn supported(&self, _pool: &str, prop: &str) -> Result<bool, String> {
@@ -386,9 +435,11 @@ mod tests {
             "tank\ttype\tfilesystem\t-\ntank@s\ttype\tsnapshot\t-\ntank/v\ttype\tvolume\t-\n",
         )
         .unwrap();
-        let l = d.list("tank").unwrap();
+        let l = d.list_level(&["tank".to_string()]).unwrap();
         assert_eq!(l.len(), 2);
         assert_eq!(l["tank/v"], "volume");
+        assert_eq!(d.lookup("tank/v").unwrap().as_deref(), Some("volume"));
+        assert_eq!(d.lookup("tank/none").unwrap(), None);
         assert!(d.set("tank", "x", "y").is_err());
         assert_eq!(d.pool_health("tank").unwrap().as_deref(), Some("ONLINE"));
         assert_eq!(d.pool_health("other").unwrap(), None);

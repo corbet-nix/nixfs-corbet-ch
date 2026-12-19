@@ -101,11 +101,26 @@ plus an optional timer. Create-only, refuses on doubt.
 | property differs, creation-time | reported as `immutable`, never touched |
 | property differs, unsafe to change live (`mountpoint`, `canmount`, `acltype`, `readonly`, `longname`, shrinking `volsize`, anything not on the allow-list) | reported as `manual`, never touched, even in `apply` |
 | dataset exists, in the catalog, not demanded | reported as `present-undemanded`, untouched |
-| dataset exists, not in the catalog (outside a `runtime` subtree) | reported as `unexpected`, untouched |
+| dataset exists, not in the catalog (outside a `runtime` subtree) | reported as `unexpected`, untouched; what lies BELOW a `runtime` row is never read (see "How the pools are read") |
 | pool missing or not `ONLINE`/`DEGRADED`; a name exists with another type; unparsable output; another run holds the lock | **refuse** that pool (or the run); nothing is created there |
 | `destroy`, `rename`, `unmount`, `rollback`, `promote`, `send`/`receive` | never in the code |
 | mounting | `zfs create -u` never mounts. After creation the service mounts exactly the datasets it created, only if `canmount=on` and the mountpoint is a path other than `/`, and only when `mountCreated` is on OR the host's mount pass has evidently run (the parent is mounted): a run after boot (timer, deploy) never leaves a new dataset unmounted. A mountpoint directory that already holds files is a **refusal** (a mount would hide them); the dataset stays unmounted. Created datasets are mounted by mountpoint path, shortest first, and never before a declared dataset whose mountpoint is a path ancestor and that is not mounted (the path would be created on the parent filesystem and hidden by the later mount); that one is left to the mount pass with a warning. A parent whose `canmount` cannot be read counts as not mounted. |
 | declared mounted, not mounted | a filesystem with `canmount=on` and a path as mountpoint that is not mounted is reported as drift (property `mounted`, class `manual`, never repaired by the tool), unless the host's mount pass has not run yet (the pool root is declared mounted and is not): in early boot nothing is expected to be mounted. The result is then `drift`, so a `--stamp` is not refreshed |
+
+### How the pools are read
+
+The tool never lists a pool recursively. It reads level by level: one `zfs list -d 1` per level of the tree, naming up to 100 datasets
+at a time (each dataset and its direct children), starting at the pool root. A dataset that is a `children = "runtime"` row is
+recorded but never listed below, so what software made under it (srv's containerd keeps about 20,000 leftover layers below one row)
+costs nothing, and the cost is bounded by the declared tree: for a catalog of 454 datasets nine levels deep, about 13 listings
+naming 460 datasets, not one walk of 20,000 more. Strangers (`unexpected`) are found as before anywhere outside a `runtime` subtree,
+because a stranger is simply a child that nobody declared and the next level lists it too. A declared dataset that sits below a
+`runtime` row (a hand-written catalog may have one) is looked up by its own name. Properties come from `zfs get` of the declared names
+in batches of 40, unchanged. The same read feeds the "unmanaged reservations" warning, so reservations below a `runtime` row are, like
+everything else there, neither listed nor reported.
+
+A listing that times out (300 s each) names itself in the error: `listing <dataset> at depth 1` (or `<dataset> and N more`).
+A dataset that vanishes between two levels is left out, not an error. The code has no `-r` listing and no way to ask for one.
 
 Drift is compared on effective values (after inheritance), not on where a property is stored, so
 a redundant local value that equals the inherited one is not drift. Values are canonicalised before

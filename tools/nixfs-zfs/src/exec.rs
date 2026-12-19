@@ -130,7 +130,7 @@ fn non_empty(path: &str) -> Option<usize> {
 ///     anyway), so they cannot all be held without the pool living on its slop; the rule holds on any pool size.
 ///   - unmanaged reservations: live reservations on datasets the catalog does not declare as airbag or guarantee (a hand-set reservation of
 ///     an old dataset): not counted in the rule above, reported by name so they are not forgotten.
-fn oversubscription(m: &Manifest, zfs: &dyn Zfs) -> Vec<String> {
+fn oversubscription(m: &Manifest, zfs: &dyn Zfs, snap: &crate::plan::Snapshot) -> Vec<String> {
     let mut out = Vec::new();
     for pool in &m.pools {
         let mut held: u128 = 0;
@@ -159,7 +159,8 @@ fn oversubscription(m: &Manifest, zfs: &dyn Zfs) -> Vec<String> {
             .filter(|d| d.airbag || d.guarantee)
             .map(|d| d.name.as_str())
             .collect();
-        if let Ok(all) = zfs.list(pool) {
+        // the live datasets are the ones the run already read (never below a runtime row: those are neither listed nor reported)
+        if let Some(all) = snap.live.get(pool) {
             let names: Vec<String> = all
                 .iter()
                 .filter(|(n, t)| t.as_str() == "filesystem" && !declared.contains(n.as_str()))
@@ -262,7 +263,7 @@ pub fn run(m: &Manifest, zfs: &dyn Zfs, policy: &Policy, opts: RunOptions) -> Re
         }
     };
     let first = plan(m, &snap, policy, &popts);
-    report.warnings.extend(oversubscription(m, zfs));
+    report.warnings.extend(oversubscription(m, zfs, &snap));
 
     let mut changed = false;
     let by_name: BTreeMap<&str, &Dataset> =
@@ -468,6 +469,10 @@ pub mod fake {
         /// name -> (type, local properties)
         pub datasets: RefCell<BTreeMap<String, (String, Local)>>,
         pub calls: RefCell<Calls>,
+        /// Every `list_level` call (its parents), in order.
+        pub listings: RefCell<Vec<Vec<String>>>,
+        /// Every `lookup` call.
+        pub lookups: RefCell<Vec<String>>,
         pub fail_create: Option<String>,
         /// Make `zfs set` of this (dataset, property) fail the way a full pool does.
         pub fail_set: Option<(String, String)>,
@@ -502,6 +507,8 @@ pub mod fake {
                 health: [(pool.to_string(), "ONLINE".to_string())].into(),
                 datasets: RefCell::new(ds),
                 calls: RefCell::new(Calls::default()),
+                listings: RefCell::new(Vec::new()),
+                lookups: RefCell::new(Vec::new()),
                 fail_create: None,
                 fail_set: None,
                 corrupt_on_create: None,
@@ -570,14 +577,26 @@ pub mod fake {
         fn pool_health(&self, pool: &str) -> Result<Option<String>, String> {
             Ok(self.health.get(pool).cloned())
         }
-        fn list(&self, pool: &str) -> Result<BTreeMap<String, String>, String> {
-            Ok(self
-                .datasets
-                .borrow()
+        fn list_level(&self, parents: &[String]) -> Result<BTreeMap<String, String>, String> {
+            self.listings.borrow_mut().push(parents.to_vec());
+            let ds = self.datasets.borrow();
+            for p in parents {
+                if !ds.contains_key(p) {
+                    return Err(format!("dataset does not exist: {p}"));
+                }
+            }
+            Ok(ds
                 .iter()
-                .filter(|(n, _)| *n == pool || n.starts_with(&format!("{pool}/")))
+                .filter(|(n, _)| {
+                    parents.iter().any(|p| p == *n)
+                        || n.rsplit_once('/').is_some_and(|(up, _)| parents.iter().any(|p| p == up))
+                })
                 .map(|(n, (t, _))| (n.clone(), t.clone()))
                 .collect())
+        }
+        fn lookup(&self, name: &str) -> Result<Option<String>, String> {
+            self.lookups.borrow_mut().push(name.to_string());
+            Ok(self.datasets.borrow().get(name).map(|(t, _)| t.clone()))
         }
         fn supported(&self, _: &str, _: &str) -> Result<bool, String> {
             Ok(true)
