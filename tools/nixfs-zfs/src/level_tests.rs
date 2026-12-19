@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The pools are read level by level, never recursively: a fixture shaped like srv (454 declared datasets, one `children = "runtime"`
+//! The pools are read level by level, never recursively: a fixture shaped like a busy host (454 declared datasets, one `children = "runtime"`
 //! row with 20,000 children of software's own below it, strangers at several depths) must cost a handful of depth-1 listings, find the
 //! same strangers a full recursive listing finds, and report a missing declared dataset as before.
 
@@ -234,4 +234,6 @@ fn a_dataset_that_vanishes_between_two_levels_is_left_out_not_an_error() {
     let got = z.list_level(&["tank/a".into(), "tank/gone".into()]).unwrap();
     assert_eq!(got.keys().collect::<Vec<_>>(), ["tank/a"]);
     assert_eq!(z.lookup("tank/gone").unwrap(), None);
+    // a batch of one vanished name is left out too, not a failed run
+    assert!(z.list_level(&["tank/gone".into()]).unwrap().is_empty());
 }

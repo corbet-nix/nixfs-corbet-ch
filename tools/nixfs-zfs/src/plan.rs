@@ -90,7 +90,7 @@ pub const LIST_BATCH: usize = 100;
 
 /// The live datasets of one pool that the catalog's `children = "runtime"` rows do not hide, read LEVEL BY LEVEL: one `zfs list -d 1`
 /// (batched, `LIST_BATCH` names) per level of the tree, listing each dataset of the level with its direct children. A dataset that is
-/// a runtime row is recorded but never listed below, so what software made under it (20,157 containerd layers on srv) costs nothing.
+/// a runtime row is recorded but never listed below, so what software made under it (tens of thousands of container-runtime layers) costs nothing.
 /// The cost is bounded by the declared tree: about one listing per level and 100 datasets, never a walk of the whole pool.
 /// A declared dataset below a runtime row (a hand-written catalog may have one) is looked up by name, one listing each.
 /// The result is what a recursive listing would give, minus everything below a runtime row that no row declares.

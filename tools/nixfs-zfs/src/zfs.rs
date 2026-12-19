@@ -223,8 +223,10 @@ impl Zfs for RealZfs {
         };
         match self.list_args(&["-d", "1"], parents) {
             Ok(text) => parse_list_output(&text, &mut m).map_err(|e| format!("{what}: {e}"))?,
-            Err(e) if e.contains("does not exist") && parents.len() > 1 => {
-                // A dataset that vanished between two levels (a runtime one): ask again name by name and leave the vanished out.
+            // zfs says "cannot open '<name>': dataset does not exist" on stderr; the text is the only signal it gives (LC_ALL=C is set in `run`).
+            Err(e) if e.contains("does not exist") => {
+                // A dataset that vanished between two levels (a runtime one): ask again name by name and leave the vanished out
+                // (also when the batch was a single name).
                 for p in parents {
                     match self.list_args(&["-d", "1"], std::slice::from_ref(p)) {
                         Ok(text) => parse_list_output(&text, &mut m).map_err(|e| format!("listing {p} at depth 1: {e}"))?,

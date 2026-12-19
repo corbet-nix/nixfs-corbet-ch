@@ -111,9 +111,9 @@ plus an optional timer. Create-only, refuses on doubt.
 
 The tool never lists a pool recursively. It reads level by level: one `zfs list -d 1` per level of the tree, naming up to 100 datasets
 at a time (each dataset and its direct children), starting at the pool root. A dataset that is a `children = "runtime"` row is
-recorded but never listed below, so what software made under it (srv's containerd keeps about 20,000 leftover layers below one row)
-costs nothing, and the cost is bounded by the declared tree: for a catalog of 454 datasets nine levels deep, about 13 listings
-naming 460 datasets, not one walk of 20,000 more. Strangers (`unexpected`) are found as before anywhere outside a `runtime` subtree,
+recorded but never listed below, so what software made under it (a host whose container runtime left 20,000 layers below one runtime row)
+costs nothing, and the cost is bounded by the declared tree: for a catalog of a few hundred datasets nine levels deep, about a dozen listings
+naming a few hundred datasets, not one walk of 20,000 more. Strangers (`unexpected`) are found as before anywhere outside a `runtime` subtree,
 because a stranger is simply a child that nobody declared and the next level lists it too. A declared dataset that sits below a
 `runtime` row (a hand-written catalog may have one) is looked up by its own name. Properties come from `zfs get` of the declared names
 in batches of 40, unchanged. The same read feeds the "unmanaged reservations" warning, so reservations below a `runtime` row are, like
